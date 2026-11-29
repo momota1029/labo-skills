@@ -28,7 +28,7 @@ table.vt td:first-child{width:2.5em;color:#777}
 table.vt td:nth-child(2){min-width:9em}
 table.vt td:last-child,table.vt th:last-child{width:4em;white-space:nowrap;text-align:right}
 table.vt td:nth-child(4),table.vt td:nth-child(5){white-space:nowrap}
-table.vt tr.cur{background:#fff6dd}table.vt tr.done td{color:#777}
+table.vt tr.cur{background:#fff6dd}table.vt tr.done td{color:#777}table.vt tr.extra td{color:#555}
 table.vt tr{cursor:pointer}
 .bm{display:inline-block;padding:4px 10px;border:1px solid #1f5f8b;border-radius:14px;text-decoration:none}
 @media (max-width:600px){table.vt .wide{display:none}}
@@ -36,7 +36,12 @@ table.vt tr{cursor:pointer}
 
 JS = r"""
 (function(){
-var rows=[].slice.call(document.querySelectorAll('table.vt tr[data-item]'));
+var all=[].slice.call(document.querySelectorAll('table.vt tr[data-item]'));
+var extra=document.getElementById('vextra'), rows=all;
+function setRows(){ rows=extra.checked?all:all.filter(function(r){return !r.classList.contains('extra');});
+  all.forEach(function(r){ r.style.display=(extra.checked||!r.classList.contains('extra'))?'':'none'; });
+  document.getElementById('vtotal').textContent=rows.length; }
+extra.addEventListener('change',function(){ setRows(); if(cur&&cur.style.display==='none')setCur(next()); });
 var cur=null, token=window.LIT_TOKEN||'';
 var box=document.getElementById('vbox'), msg=document.getElementById('vmsg'), name=document.getElementById('vname');
 var open=document.getElementById('vopen'), auto=document.getElementById('vauto'), cnt=document.getElementById('vcount');
@@ -44,7 +49,8 @@ function setCur(tr){ if(cur)cur.classList.remove('cur'); cur=tr; if(!tr){name.te
   tr.classList.add('cur'); name.textContent=tr.dataset.name; open.href=tr.dataset.url||'#'; open.style.display=tr.dataset.url?'':'none';
   box.value=''; }
 function next(){ var i=rows.indexOf(cur); for(var k=1;k<=rows.length;k++){var r=rows[(i+k)%rows.length]; if(!r.classList.contains('done'))return r;} return null; }
-rows.forEach(function(tr){ tr.addEventListener('click',function(ev){ if(ev.target.tagName==='A')return; setCur(tr); box.focus(); }); });
+all.forEach(function(tr){ tr.addEventListener('click',function(ev){ if(ev.target.tagName==='A')return; setCur(tr); box.focus(); }); });
+setRows();
 setCur(rows.filter(function(r){return !r.classList.contains('done');})[0]||null);
 if(!token){ msg.className='vmsg warn'; msg.textContent='保存するには、lit.py serve が表示した URL（?t= つき）からこのページを開いてください。'; }
 function send(text){
@@ -74,19 +80,22 @@ if(bm&&token){ var src="(function(){var f=document.createElement('form');f.metho
 
 
 def order(P):
-    """Items in the order worth doing: not yet saved; in the default highlight set; the verdict (ずれ,
-    データ不足, 広い, 一致); then name."""
+    """Items in the order worth doing: the user's own table first, in its own row order (a classification
+    record keeps the row); then the rest by verdict and name. Saved items fall to the end of their part."""
     saved = VP.saved_items(P)
-    _, hs = P.highlight_set(None)
-    in_set = {i for g in hs.get("groups") or [] for i in g.get("items") or []}
     rows = []
     for it in P.items or []:
         if not isinstance(it, dict) or it.get("same_as"):
             continue
+        cls = next((r for r in P.records.values() if r.get("kind") == "classification"
+                    and (r.get("about") or {}).get(P.schema["subject"]) == it["id"]), None)
+        row = (cls.get("value") or {}).get("row") if cls else None
         rv = lit.assignment_review(P, it["id"])
-        rows.append((it["id"] in saved, it["id"] not in in_set, VERDICT_RANK[rv["verdict"]], str(it.get("name")).lower(),
-                     it, rv))
-    rows.sort(key=lambda x: x[:4])
+        rows.append({"listed": cls is not None, "row": row if row is not None else 10 ** 6,
+                     "saved": it["id"] in saved, "rank": VERDICT_RANK[rv["verdict"]],
+                     "item": it, "review": rv,
+                     "group": (cls.get("value") or {}).get("as_written") if cls else None})
+    rows.sort(key=lambda r: (not r["listed"], r["saved"], r["row"], r["rank"], str(r["item"].get("name")).lower()))
     return rows, saved
 
 
@@ -95,19 +104,26 @@ def body(P):
     rows, saved = order(P)
     desc = {r["about"].get(P.schema["subject"]): r for r in P.records.values() if r.get("kind") == "description"}
     trs = []
-    for n, (done, _, _, _, it, rv) in enumerate(rows, 1):
+    listed = sum(1 for r in rows if r["listed"])
+    for n, r in enumerate(rows, 1):
+        it, done = r["item"], r["saved"]
         link = next((x for x in P.links_of_item(it) if x["name"] == cf["link"]), None)
-        groups = "、".join(g.get("label", "") for g in P.groups_of_item(it))
+        groups = r["group"] or "、".join(g.get("label", "") for g in P.groups_of_item(it))
         keys = ", ".join(((desc.get(it["id"]) or {}).get("value") or {}).get("keys") or [])
+        cls = " ".join(x for x in ("done" if done else "", "" if r["listed"] else "extra") if x)
         trs.append(f'<tr data-item="{e(it["id"])}" data-name="{e(str(it.get("name")))}" data-url="{e(link["url"]) if link else ""}"'
-                   f'{" class=done" if done else ""}><td>{n}</td><td>{e(str(it.get("name")))}</td>'
-                   f'<td class="wide">{e(groups)}</td><td>{e(rv["verdict_ja"])}</td>'
+                   f'{f" class=\"{cls}\"" if cls else ""}><td>{n}</td><td>{e(str(it.get("name")))}</td>'
+                   f'<td class="wide">{e(groups)}</td><td>{e(r["review"]["verdict_ja"])}</td>'
                    f'<td class="st">{"保存済み" if done else "まだ"}</td><td class="ks wide">{e(keys)}</td>'
                    f'<td>{f"<a href=\"{e(link["url"])}\" target=\"_blank\" rel=\"noopener\">開く</a>" if link else ""}</td></tr>')
     label = e(cf["label"])
+    src = P.sources.get(next((r.get("src") for r in P.records.values() if r.get("kind") == "classification"), ""), {})
+    tbl = e(str(src.get("title") or "一覧")) if src else "一覧"
     return (f'<style>{CSS}</style><h2>{label} のページを保存する</h2>'
-            f'<p>保存済み <b id="vcount">{len(saved)}</b> / {len(rows)}。上から、まだ保存していないもの・色の組にあるもの・'
-            f'判定が「ずれ」「データ不足」のものの順。ページの文はこの Mac の <code>{e(str(cf["dir"]))}</code> にだけ置く。</p>'
+            f'<p>保存済み <b id="vcount">{len(saved)}</b> / <b id="vtotal">{listed}</b>。'
+            f'並びは{tbl}のとおり（保存したものは後ろへ）。'
+            f'ページの文はこの Mac の <code>{e(str(cf["dir"]))}</code> にだけ置く。</p>'
+            f'<p><label><input type="checkbox" id="vextra"> 一覧にない {len(rows) - listed} 件も出す</label></p>' 
             '<ol class="note"><li>「開く」で ' + label + ' のページを開く（検索結果なら、その化合物を押す）。</li>'
             '<li>そのページで ⌘A（すべて選択）→ ⌘C（コピー）。タブを閉じてここに戻る。</li>'
             '<li>下の枠に ⌘V。保存され、次の化合物に進む（「次を開く」がオンなら、次のページも開く）。</li></ol>'

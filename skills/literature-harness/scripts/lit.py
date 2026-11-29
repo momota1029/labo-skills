@@ -1490,7 +1490,7 @@ def groups_import(P, path, set_id, item_col, group_col, src=None):
             recs.append({"id": f"cls-{set_id}-{iid}", "kind": "classification", "src": src,
                          "loc": f"{Path(path).name} row {n_row}", "extraction": "table", "provenance": "primary",
                          "about": {P.schema["subject"]: iid},
-                         "value": {"set": set_id, "group": gid, "label": groups[gid].get("label"), "as_written": grp,
+                         "value": {"set": set_id, "row": n_row, "group": gid, "label": groups[gid].get("label"), "as_written": grp,
                                    "keys": keys_of(groups[gid])}})
     if src:
         hs["items_src"] = src
