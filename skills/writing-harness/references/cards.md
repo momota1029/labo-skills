@@ -136,6 +136,9 @@ evidence_anchors: {method:step-solve: 88293f6f, method:run-main: 1c2d3e4f}
 ```
 
 `anchor ID` records `evidence_anchors` (for any card kind that cites evidence).
+In the other direction, `fingerprints` prints `{fact card id: fingerprint}` (statement and proof), so that
+another harness can cite this paper's results; a literature harness, for example, compares them with
+prior work and cites its own summary and gap statements back here as `lit:id`.
 When the code, the run's result or the figure changes, `check` reports
 `STALE ID: evidence ns:id changed since this text was written`; an unknown id
 or a failing command is an error. Reread the sentence, the algorithm line or

@@ -1,0 +1,136 @@
+---
+name: literature-harness
+description: Survey what the literature says about the items of a list (compounds, genes, materials, equations, methods, anything) — collect conditional results from papers and openly licensed public databases as sourced records under roles the project declares; state summaries that cite them, classified as common, conditional, conflicting or single-source, and gap statements backed by a search ledger; keep relations between works, marks on items, depth of reading and a reading queue; cite and be cited by method-harness and writing-harness through fingerprints; export .bib; build local Japanese survey and atlas pages. Use for prior-work investigation and cross-paper evidence tables; read one mathematical method paper deeply with method-harness instead.
+---
+
+# Literature harness
+
+Keep evidence as **records** and let every statement cite them. A record is one result, about the roles
+the project declares, taken from one place in one source. Summaries, gap statements, marks, relations and
+pages are built from records and searches and become STALE when what they cite changes. The mechanics
+follow [method-harness](../method-harness/SKILL.md) (cards, fingerprints, anchors, STALE,
+`fingerprints`) and the pool-and-route idea of [book-harness](../book-harness/SKILL.md). See
+[the harness reference](references/harness.md).
+
+## Division of work
+
+| harness | role | unit |
+|---|---|---|
+| method-harness | read one paper deeply: proofs, code | theorem, proof and code cards |
+| literature-harness | read many works widely and without omission: prior work, effects across papers | records, relations, summaries, gaps |
+| writing-harness | the author writes | the author's statements and theorem cards |
+
+Every harness prints `{id: fingerprint}` with `fingerprints`; a citing harness declares the other as
+`[evidence.<ns>]` in `harness.toml` and cites `ns:id` with an anchor. A paper read in method-harness is a
+source here with `depth: method`; its records cite the method cards (`provenance: method-reading`,
+`ext`). The author's own results enter as records of a `type: own` source citing writing-harness cards,
+so that `compare` lists the nearest prior results and where they part. writing-harness cites this
+harness's summaries and gap statements the same way. Book projects may join later on the same contract.
+
+## Start or resume
+
+1. Find the project (`harness.toml`). Create one with `lit.py --root <dir> init` (`--root` comes before
+   the command) and declare `[schema]`: the roles a record is about, the `key` that finds conflicts, the
+   `subject` role holding an item, the `context` role whose variety makes a summary 共通, the `required`
+   roles, the `directions` and their labels; and `[marks.labels]`. Keep fetched data, PDFs, OCR and images
+   in local storage outside every pushed Git (`[paths].cache`).
+2. Run `check` and `status`. Report errors, STALE items, unscreened search results, shallow sources,
+   open markers and conflicts before new work.
+
+## The list and marks
+
+- Import the list with `items-import FILE` (one name per line or R's printed vector), citing a
+  `type: list` source (`access: own`). Resolve each item to database ids or record why not
+  (`unresolved`); keep variants apart unless they are the same thing (`same_as`). For compound names,
+  `resolve_items.py` looks the names up in ChEMBL exactly (salt words dropped), never guesses between
+  several parents, and lists the mechanisms.
+- A mark is a label from `[marks.labels]` on an item. `by: user` is the reader's judgement and is shown as
+  such; `by: records` cites the summary statements that support it and goes STALE with them.
+
+## Sources, depth and terms
+
+- Take in only sources that are openly accessible and whose terms were read on the official page
+  (`access: open`, `url`, `license`, `license_url`, `terms_url`, `checked`, `release`); the user's own
+  list and results are `access: own` and are never pushed. Paywalled, private, login-gated or unclear
+  sources are not taken in; free viewing alone does not establish reuse. A substitute names why the
+  original was replaced and stays `SUBSTITUTE-UNCONFIRMED` until the user confirms it. Follow
+  [literature intake](../reading-reference/references/literature-intake.md).
+- Record how far each source was read (`depth`: bib, abstract, skim, records, method). A statement that
+  rests on a source read only as abstract or skim is `SHALLOW`. A source taken into records keeps a
+  coverage ledger: every results paragraph, figure panel, table and supplement item is taken in or
+  excluded with a reason, with a fingerprint of its text.
+- Keep `authors`, `year` and `doi` on paper cards; `bib` writes the bibliography from them, with the
+  version, and leaves retracted works out.
+- Identify the client to services only by a generic name; never send the user's name or address.
+
+## Records
+
+- Record what the source reports, in its form: `about` under the declared roles, `conditions`, the
+  direction (null results included), the value and unit as printed (`raw`) with any `conversion`, `n`
+  and error. Every record has `src`, `loc` and `extraction`; a `figure-read` value records the method,
+  calibration and error. Separate measurements (`primary`), cited values (`cited`, `origin.ref`),
+  database content and method readings; mark re-reported data with `same_data_as`.
+- Use `vocab.yaml` and the items for canonical names; conflicts are found by exact keys.
+
+## Statements, gaps and relations
+
+- A summary (`kind: claim`) states its scope and cites `supports`, `against`, `null`. A scope value no
+  supporting record covers is `GENERALIZES` — the overstatement of prior work that an introduction must
+  avoid. The harness classifies it as 共通, 条件つき, 食い違い or 単独; for conflicts it lists the
+  condition fields that differ, and an explanation drawn from them is labelled as a guess.
+- A gap statement (`kind: gap`, "no work found on …") cites searches, not records. Its searches must be
+  fully screened; a record inside its scope is `GAP-FILLED`; a search older than `[gap].max_age_days` is
+  `GAP-OLD`; a changed search makes it STALE. Show the query and date beside it.
+- A relation between works (extends, specializes, same-method, uses, improves, reproduces, contradicts,
+  compares) names the source and locator where it is stated (`src`, `loc`) and what differs (`diff`).
+  Comparing hypotheses (narrower, wider, incomparable) is the reader's judgement with its locator; the
+  harness does not decide it.
+- A marker built from database annotations is an **inference** (`kind: inference`), not an observation;
+  it stays out of summaries until literature records support it.
+
+## Searches and the queue
+
+Record each search in `search/<id>.yaml`: database, verbatim query or seed and direction for a citation
+walk, filters, date, count, a local ids file with its fingerprint, the items it serves, the source card
+of the service's terms (`terms`), and a decision with a reason for every hit (`src` once a card exists).
+`pubmed.py` (NCBI E-utilities) and `search.py` (OpenAlex keyword and citation searches) write
+searches into the ledger with one line of bibliographic facts per hit and no abstracts; confirm the
+service's terms and its limits first (NCBI: three requests a second, long series at weekends or at night;
+OpenAlex without a key: a small shared daily budget), and do not register an e-mail address or key in
+the user's name without asking. `search-diff` compares a rerun. `queue [--marked]` lists what to read next, marked items first.
+
+## Diagrams over the literature
+
+A diagram (`pool/diagrams/<id>.yaml`) is a map of statements, not a picture: every box, arrow, intervention
+mark and readout marker cites a summary statement (`claim`, drawn solid and coloured by its class) or only
+database records, a shared pathway (`pathway`, checked to hold genes of both ends) or an inference (drawn
+dashed). An element without a basis is an error. Clicking an element shows beside the drawing the
+statement, the supporting and opposite records with source, locator, conditions and values, figures of
+openly licensed sources, cards of other harnesses and related search hits not yet read; the panel is
+where the reader comments. With `auto_interventions`, items are placed on the nodes whose genes their
+mechanism or measured-activity records name. Keep the database skeleton dashed until papers are read;
+the drawing then shows how far the reading has come. Lay out boxes by hand for readability.
+
+Highlight sets (`pool/highlights/<set>.yaml`: groups with a label, a colour and genes or items) colour
+the nodes and the items on every page; the reader switches sets on the page, so a different grouping (a
+vendor's catalogue classes, a pathway, one's own list) needs only another file. `[links.<name>]` url
+templates (`{name}`, `{base}`, `{id.<db>}`) give each item links to outside pages; they are links only,
+and nothing from those pages is copied unless its terms allow it.
+
+## Pages and adapters
+
+`lit.py html` writes the diagram page when diagrams exist, the survey page (items and marks with a switch for marked items, the item × measure
+table, summaries and gaps, relations, queue, searches), the records, sources with depth and terms, and
+the check report. Adapters under `scripts/adapters/` are optional: `biodb` builds an atlas of target
+classes from biological databases (`fetch.py`; the index page then shows the atlas), `openalex` searches
+the literature, `pubmed` searches PubMed, `chem_items` resolves compound names and their targets (curated
+mechanisms and measured activities), `pmc` takes an open-access article in (licence read from the article,
+coverage skeleton, figures to the local cache). The core needs none of them. `lit.py serve` serves the
+pages on this machine and saves the reader's comments to `reviews/comments/`, as writing-harness does;
+read new comment files at the start of each turn.
+
+## Checks and reporting
+
+Run `check` after every change and `anchor ID` after rereading what an item cites. Report the sources
+and their terms, depth and coverage, the search ledger and gaps with their dates, marks and what supports
+them, conflicts, and what the pages show only as inference.

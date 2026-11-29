@@ -1,0 +1,382 @@
+# The literature harness: records, checks and pages
+
+`scripts/lit.py` keeps a project of items, sources, records, summaries, gaps, relations, marks, markers
+and searches and checks them. `scripts/survey_html.py` and `scripts/atlas_html.py` render the local pages.
+Optional adapters live in `scripts/adapters/`: `http` (cached GET), `biodb` (atlas records from biological
+databases; entry `fetch.py`), `openalex` and `pubmed` (searches into the ledger; entries `search.py`, `pubmed.py`) and `chem_items` (compound names to ChEMBL; entry `resolve_items.py`). Card parsing and
+fingerprints are copied from `method-harness/scripts/method.py`, which is the reference copy of those parts.
+
+```sh
+L() { python3 <skill>/scripts/lit.py --root <project> "$@"; }
+L init                          # create the layout (does not overwrite)
+L check                         # errors and warnings
+L status                        # counts, and the class of every summary
+L show ID...                    # a record, summary or marker with its fingerprint
+L anchor ID...                  # record what a summary or marker was written against
+L fingerprints                  # JSON {id: fingerprint} for other harnesses ([evidence.<ns>])
+L search-diff SEARCH NEW_IDS    # ids added and removed since the recorded search
+L queue [--marked]              # what to read next, marked items first
+L compare RECORD [-n N]         # nearest records by the key roles, and the roles and conditions that differ
+L bib [--out FILE]              # bibliography from the source cards
+L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
+L html [--route R] [--out DIR]  # local pages
+L serve [--port 8766]           # pages on this machine; comments saved to reviews/comments/
+python3 <skill>/scripts/search.py --root <project> --id S (--query TEXT [--filter F] | --seed SRC --direction backward|forward) [--items ID...] [--terms SRC]
+python3 <skill>/scripts/pubmed.py --root <project> --id S --query TERM [--items ID...] [--terms SRC]
+python3 <skill>/scripts/resolve_items.py --root <project> [--src SRC] [--thorough] [--targets] [--offline]
+python3 <skill>/scripts/pmc.py --root <project> --pmc PMC123 --id src-name [--figures] [--offline]
+python3 <skill>/scripts/fetch.py --root <project> [--only CLASS...] [--offline] [--markers-only] [--diagrams]
+```
+
+`--root` comes before the command.
+
+Project layout:
+
+```
+harness.toml          [project] title, intro, today; [paths] cache, out; [schema]; [marks.labels];
+                      [evidence.<ns>] command; [gap] max_age_days; [fetch] delay, activity_cap, compounds_per_class
+src/<id>.md           source cards
+pool/items.yaml       the list: items with names, aliases, database ids or why unresolved
+pool/marks.yaml       a mark per item: label, by (user | records), claims, note
+pool/relations.yaml   relations between works
+pool/records/*.yaml   records (lists)
+pool/claims/<id>.md   summary statements (kind: claim) and gap statements (kind: gap)
+pool/classes.yaml     target classes and members (atlas)
+pool/markers.yaml     staining or pathway markers (inference chains)
+pool/map.yaml         overview map: nodes, bands, edges with a basis
+pool/vocab.yaml       canonical names and aliases per field
+pool/anchors.yaml     fingerprints each summary or marker was written against
+route/<slug>/route.yaml  sections and items of one question
+search/<id>.yaml      search ledger, with a local ids file
+coverage/*.yaml       coverage ledger of each paper
+```
+
+## Schema
+
+```toml
+[schema]
+roles = ["problem", "hypotheses", "result", "measure"]   # the keys of a record's about
+key = ["problem", "result"]       # records with equal key values are compared (conflicts, compare)
+subject = "problem"               # the role that holds an item of items.yaml
+context = "hypotheses"            # supports in several contexts make a summary 共通
+required = ["problem", "hypotheses"]   # warned about when missing from a record with a direction
+directions = ["holds", "fails", "open"]
+matrix = ["problem", "result"]    # rows and columns of the table on the survey page
+[schema.direction_labels]
+holds = "成り立つ"
+[marks.labels]
+settled = "解決済み"
+```
+
+The default is the experimental schema (intervention, target, system, readout; down, up, none, mixed).
+Undeclared roles in a record are `ROLE` warnings; an unknown direction is an error.
+
+## Other harnesses
+
+```toml
+[evidence.method]
+command = ["{python}", "<skills>/method-harness/scripts/method.py", "--root", "<dir>", "fingerprints"]
+[evidence.own]
+command = ["{python}", "<skills>/writing-harness/scripts/cards.py", "--root", "<dir>", "fingerprints"]
+```
+
+A record, claim or relation cites `ext: [ns:id]` (a relation's ends may be `ns:id` too). `anchor ID`
+records the fingerprints; a change on the other side is `STALE`, an unknown id or failing command `EXT`.
+This is the contract of writing-harness `[evidence.<ns>]`, which cites this harness the same way.
+
+## Source cards
+
+```yaml
+---
+id: src-paper-a
+kind: source
+type: paper            # paper | preprint | review | book | database | list | own
+title: A fictional paper
+authors: [A. Author]   # authors, year, doi, journal, bibkey: for `bib`
+year: 2026
+doi: 10.0000/example
+access: open           # list and own sources: access own; anything else is NOT-OPEN
+depth: records         # bib | abstract | skim | records | method (method: names the [evidence] ns)
+url: https://example.org/paper-a
+license: CC BY 4.0
+license_url: https://creativecommons.org/licenses/by/4.0/
+terms_url: https://example.org/terms
+checked: 2026-01-01
+release: "v2"          # version of record, preprint version, or database release
+state: current         # current | corrected | retracted | superseded
+coverage: coverage/paper-a.yaml
+substitute: "why this replaces a paywalled original (only for substitutes)"
+substitute_confirmed: 2026-01-02
+---
+## 書誌
+```
+
+Original PDFs, OCR, page images and fetched files stay in the cache outside every pushed Git; a card
+holds locators, never source text. `edition` is read as `release` (the book-harness source record uses
+`edition`). Without `depth`, a paper with a coverage ledger counts as `records` and one without as `bib`;
+databases, lists and own sources count as `records`.
+
+## Records
+
+```yaml
+- id: a-1
+  kind: effect              # free; the atlas uses potency | protein | pathways | location | compound | modification | diagram
+  src: src-paper-a
+  src_release: "v2"         # the source release the record was taken from
+  loc: "Fig. 2B"
+  extraction: figure-read   # text | table | source-data | figure-read | database
+  reading: {method: "pixel measurement", calibration: "axis ticks 0 and 100", error: "±2 % of axis"}
+  provenance: primary       # primary | cited (needs origin.ref) | database | method-reading (needs ext)
+  ext: [method:thm-2]       # cards of other harnesses this record was taken from
+  about: {intervention: compound-q, target: KINA, system: cell-line-x, readout: phospho-SUBA}
+  conditions: {concentration: "1 µM", time: "1 h", comparator: vehicle}
+  direction: down           # down | up | none | mixed
+  raw: {value: 10, unit: nM}
+  value: 8.0
+  unit: p
+  conversion: "p = -log10(M)"
+  n: {biological: 3, technical: 2}
+  error: {type: SD}
+  same_data_as: other-record-id
+```
+
+The keys of `about` are the declared roles. `raw` is the value and unit as printed. A converted value names its `conversion`; molar to `p` is
+checked numerically. Units outside the table (`M` … `pM`, `%`, `fold`, `mg/kg`, `p`, `count`, `ratio`,
+`a.u.`) are warned about. Conflicts are found by the key (intervention, target, system, readout): opposite
+directions are `CONFLICT`; `conflicts(P)` also lists potency spreads wider than one log unit, and
+`condition_diff` lists the condition fields that differ.
+
+## Summary statements
+
+```yaml
+---
+id: cl-down
+kind: claim
+class: cls-a                   # the atlas section that shows it (optional)
+scope: {system: [cell-line-x, cell-line-y]}
+supports: [a-1, b-1]
+against: []
+null: []
+relations: {b-1: supports-narrower}   # supports | supports-narrower | claim-broader | contradicts | null | not-comparable | unchecked
+---
+## 文
+細胞株 x と y で、compound-q は SUBA のリン酸化を下げる。
+## 注
+```
+
+Each scope value must be covered by a supporting record's `about` or `conditions`, or the statement is
+`GENERALIZES`. The class is computed: 食い違い when `against` is not empty; 単独 when the supports come
+from one source (records with `same_data_as` count once); 共通 when they come from several sources and
+several values of the context role (or several sources when no context role is declared); 条件つき
+otherwise. A support from a source read only as bib, abstract or skim is `SHALLOW`.
+
+## Gap statements
+
+```yaml
+---
+id: gap-b
+kind: gap
+scope: {problem: eq-b, result: existence}
+searches: [s-b, s-b-cited]
+---
+## 文
+方程式 B の解の存在を扱った研究は、検索 s-b と s-b-cited では見つからなかった。
+```
+
+A gap rests on searches: each must exist and be screened (`GAP-SCREEN`); a record with a direction whose
+`about` and `conditions` fall in the scope makes it `GAP-FILLED`; a search older than `[gap].max_age_days`
+(365) is `GAP-OLD`; the search's fingerprint covers its query, date, ids and decisions, so a rerun or a
+changed decision makes the gap STALE.
+
+## Relations between works
+
+```yaml
+- id: rel-1
+  from: src-beta            # a source, record, claim, item, or ns:id
+  to: src-alpha
+  type: extends             # extends | specializes | same-method | uses | improves | reproduces | contradicts | compares | other
+  diff: "the case p = 2 added"
+  src: src-beta             # where the relation is stated
+  loc: "Introduction p2"
+```
+
+## Items and marks
+
+```yaml
+# pool/items.yaml
+- {id: it-toy-a, name: Toy A, type: compound, src: src-list, ids: {chembl: CHEMBL0}, aliases: [toy-a]}
+- {id: it-toy-b, name: Toy B hydrate, src: src-list, same_as: it-toy-b0}
+- {id: it-toy-c, name: TC-0, src: src-list, unresolved: "no database entry under this name"}
+# pool/marks.yaml
+it-toy-a: {label: suppresses, by: records, claims: [cl-a]}
+it-toy-c: {label: suppresses, by: user, note: "seen in a talk; to check"}
+```
+
+An item without ids or a reason is `ITEM-RESOLVE`. A mark's label comes from `[marks.labels]`; a mark
+`by: records` cites claims and is anchored to them. `queue` orders the included search hits: marked items
+first, then 読む (a card exists, read less than records), 取り込む (no card yet), 済み.
+
+## Markers (inference chains)
+
+```yaml
+- id: mk-a
+  class: cls-a
+  stain: "phospho-SUBA (Ser5)"
+  readout: "KINA phosphorylates SUBA S5"
+  direction: down            # expected direction when the subject acts
+  sites: [{protein: SUBA, site: S5, offset: 1, by: [KINA]}]   # offset: database numbering minus usual numbering
+  chain: [ptm-SUBA-S5]
+  kind: inference
+  status: open               # with a note when records are missing
+  note: "..."
+```
+
+`fetch.py` turns each site into a `modification` record from the database entry: the annotation at that
+position and whether it names the enzyme (`by_found`); when nothing is at the position it lists the
+residues whose annotation names the enzyme (`candidates`), so the numbering can be corrected.
+
+## Coverage ledger
+
+```yaml
+'Results p1': {records: [a-1], fp: 1a2b3c4d}
+'Fig. 2B': {records: [a-1], fp: 5e6f7a8b}
+'Discussion p1': {none: "authors' interpretation", fp: 9c0d1e2f}
+```
+
+Every unit is taken into records or excluded with a reason; every record of the source lies in some unit;
+`fp` is the fingerprint of the unit's text, so a changed text can be detected without storing it.
+
+## Search ledger
+
+```yaml
+database: ToyIndex
+query: '"compound-q" AND KINA'      # or seed: src-paper-a, direction: backward | forward
+filters: "open access"
+date: 2026-01-01
+count: 3
+ids_file: search/s1-ids.txt
+ids_fp: 0a1b2c3d
+items: [it-toy-a]                   # the items this search serves
+terms: src-toyindex                 # source card of the service and its terms
+hits: {PMID:1: {title: ..., year: 2020, doi: ..., oa: true, license: cc-by}}
+decisions:
+  PMID:1: {decision: include, src: src-paper-a}
+  PMID:3: {decision: exclude, reason: "review article"}
+```
+
+`search.py` (OpenAlex) and `pubmed.py` (PubMed; `pmc` is the PMC id when listed, which is not an open
+licence) write searches in this form with every hit undecided and keep earlier decisions on a rerun. A search without `terms` is warned about.
+
+## Diagrams
+
+```yaml
+title: Toy cascade
+size: [900, 560]            # minimum; the drawing grows to hold every element
+auto_interventions: true    # items on the nodes their mechanism / target-activity records name
+marks_max: 6                # marks shown per node; the rest behind a "+N" mark that opens the node
+nodes:
+  KINA: {xy: [150, 150], label: KINA, genes: [KINA], marks: left}   # marks: side for intervention marks
+  OUT: {xy: [400, 300], label: Toy readout, kind: readout}          # entity | readout | ext
+edges:
+- {id: e1, from: KINA, to: OUT, type: phosphorylates, claim: cl-a}  # solid, coloured by the claim's class
+- {id: e2, from: KINA, to: SUBA, pathway: PW-1}                     # dashed; check: PW-1 holds genes of both ends
+interventions:
+- {id: x1, item: it-q, at: KINA, claim: cl-q, side: top}
+markers:
+- {id: m1, at: OUT, label: p-SUBA S5, prefix: "染色：", claim: cl-b}   # or marker: mk-a (inference), basis: [records]
+```
+
+Edge types: activates, inhibits (drawn with a bar), phosphorylates, binds, produces, precedes, uses,
+extends, implements, improves, other. Checks: `DIAGRAM` (ends, ids, items), `DIAGRAM-BASIS` (claim, records,
+marker, a named set holding both ends, or `status: unverified`). `fetch.py --diagram-genes` writes the
+pathway records of the diagram genes; choose an edge's set by reading the names of the shared ones.
+
+Keys are generic: a node, group or item holds `keys` (alias `genes`); records name a key under
+`[schema].key_role` (default `target`). An edge's `within: SET` (alias `pathway`) is checked against records
+of kind `[diagram].set_kind` (default `pathways`) whose value lists named sets and whose key role names the
+key; a proof map can use `set_kind = "modules"` and lemma keys in the same way.
+
+More drawing: `lanes: [{label, y: [y0, y1], fill}]` (bands such as membrane, nucleus), node `shape` (box,
+pill, ellipse, hex, diamond, outcome), `phospho: true` (a P badge), multi-line labels, edge `via` (waypoints),
+`edge_labels: false`, `marks_max` and `focus_marks_max`. An arrow without basis may be drawn grey with
+`status: unverified`; it is counted and named as unverified everywhere. Each arrow's panel starts with one
+sentence: the author's `desc`, or 'A が B を…する' generated with how it is known (paper, database, unverified).
+
+Selecting a group of the active highlight set lights its nodes, the arrows one step upstream and everything
+downstream (`diagram_data.focus_map`), shows only that group's intervention marks and its item list (with
+agreement between the group and the database targets), and dims the rest.
+
+The reading text (`story`) is a list of paragraphs `{id, title?, text, refs: [element ids], groups: [group ids]?}`
+shown beside the drawing in reading type (the layout differs from the shared single-column reading page
+because the drawing stays in view): hovering a paragraph lights its elements; clicking an element marks
+its paragraphs. Paragraphs with `groups` appear when one of those groups is selected; the others are the
+general reading. Checks: `STORY` (refs and groups exist), `STORY-UNCOVERED` (an arrow or marker no
+paragraph reads), `STORY-HEDGE` (a paragraph citing only database or unverified elements says so).
+
+## Highlight sets and links
+
+```yaml
+# pool/highlights/<set>.yaml
+title: Toy classes
+groups:
+- {id: ka, label: Kinase A, color: "#d62728", genes: [KINA]}
+- {id: other, label: Other, color: "#7f7f7f", genes: [], scope: undefined}
+```
+
+```toml
+[highlight]
+default = "toy-set"
+[links.shop]
+label = "Toy shop"
+url = "https://shop.example/search?q={base}"   # {name}, {base} (salt words dropped), {id.<db>}
+```
+
+An item belongs to a group when the group lists it or one of its genes (given by hand, or from its
+mechanisms and measured-activity targets). Nodes take the colour of the active set; the reader switches
+sets on the diagram page and filters items by group on the survey page.
+
+## Taking in an open-access article
+
+`pmc.py --pmc PMC… --id src-… [--figures]` reads the article's licence from its JATS XML and refuses an
+article without an open licence; it writes the source card (`depth: skim`), a coverage ledger with every
+results paragraph, figure and table (`todo` until decided) and, with `--figures`, the figure images into the
+cache. A record shows a figure (`figure: {file, caption}`) only when the source is CC BY, CC0 or public
+domain (`FIGURE-LICENSE`). Raise `depth` to `records` when the ledger has no `todo` left.
+
+## Comments
+
+`lit.py serve [--port 8766]` builds and serves the pages on this machine; the first URL carries a token.
+Selecting text (on the diagram page, inside the panel of an element) adds a comment labelled with the
+element; "save" appends the comments to `reviews/comments/<date>.md`. Without the server the comments can
+be copied or exported as text.
+
+## Atlas from public databases
+
+`classes.yaml` lists classes with `members` (gene symbols), an optional `compounds` list of database ids
+to include, `note` on how the members were chosen, `scope: undefined` for a class that is not taken in, and
+`pathway: {id, reason}`, the pathway whose diagram represents the class (`id: null` with the reason when no
+pathway fits). `check` verifies that a chosen pathway holds a member (`CLASS-PATHWAY`). Without a choice,
+`fetch.py --diagrams` takes, among the pathways holding the most members, the one whose exported diagram is
+smallest; this mechanical choice is often unrepresentative, so choose by reading the candidates.
+For each member `fetch.py` records the protein entry and function text (UniProt), the lowest-level pathways
+(Reactome), the subcellular location and the representative immunofluorescence image (Human Protein
+Atlas), and for the class the inhibitors: compounds listed in the database's mechanism table first by
+phase, then tool compounds by the number of documents that report pChEMBL ≥ 6 in a capped sample
+(`activity_cap`), with median potency against every member. Salt and solvate forms are replaced by their
+parent compound, which carries the activities. A compound record is per class (`cpd-<class>-<id>`); the
+page marks a compound that appears in other classes, a sign of low selectivity. The selection rule and its sampling bias are
+shown on the page. Potency values are cited values (`provenance: cited`); they are not checked against
+the original papers.
+
+`map.yaml` places classes (and external nodes `ext-…`) on an overview drawn by the harness; each edge
+names a `basis`, a pathway that contains members of both ends, which `check` verifies against the pathway
+records. The overview is the harness's own drawing; database diagrams are exported unchanged with their
+license shown.
+
+The pages are Japanese and local. Without classes, `index.html` is the survey page: items and marks (a
+switch shows only marked items; hand marks are dashed), the subject × measure table from `[schema].matrix`
+(an empty cell means no record, not "not studied"), summaries and gaps with their searches, relations,
+the reading queue and the search ledger. With classes, `index.html` is the atlas (overview and one folded
+section per class, closed at first and opened from the overview, the list or a link with `#<section>`) and
+the survey is `survey.html`. Then `records.html`, `sources.html` (with depth) and `checks.html`. Each image
+carries its source and license.
