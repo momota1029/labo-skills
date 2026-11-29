@@ -113,6 +113,11 @@ def element_data(P, did, dg, assets):
         if kind == "interventions":
             it = P.item(el.get("item")) or {}
             d["links"] = P.links_of_item(it)
+            rv = lit.assignment_review(P, el.get("item"))
+            on_map = {k for n in nodes.values() for k in lit.keys_of(n)}
+            d["assign"] = {"sources": rv["sources"], "verdict": rv["verdict_ja"],
+                           "offmap": sorted({k for ks in rv["sources"].values() for k in ks} - on_map)}
+            d["placed_by"] = el.get("sources") or []
             d["mechanisms"] = [m.get("what") for m in it.get("mechanisms") or [] if m.get("what")]
         if kind == "edges" and lit.edge_set(el):
             sid_ = lit.edge_set(el)

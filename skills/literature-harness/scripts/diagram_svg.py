@@ -187,11 +187,21 @@ def svg(P, did, dg):
                     continue
                 col, dash = style(el)
                 ml = mark_label(P, el.get("item"))
+                srcs = list(el.get("sources") or (["literature"] if el.get("claim") else ["class"]))
+                fill = "#fff"
+                if el.get("auto"):        # the strongest source decides the look
+                    if "description" in srcs:
+                        col, dash, fill = "#1f5f8b", "", "#e8f1f8"
+                    elif "measured" in srcs:
+                        col, dash = ("#5b6673", ' stroke-dasharray="5 3"') if el.get("main", True) else ("#9aa3ad", ' stroke-dasharray="2 3"')
+                    else:
+                        col, dash = "#b07d1a", ' stroke-dasharray="1 3"'
                 border = ' stroke="#d97706" stroke-width="2.5"' if ml else f' stroke="{col}"'
                 sx, sy = clip(cx, cy, x, y, w / 2, 11)
-                res.append(f'<g class="el" tabindex="0" data-el="{e(el["id"])}" data-dg="{e(did)}">'
+                res.append(f'<g class="el mk" tabindex="0" data-el="{e(el["id"])}" data-dg="{e(did)}" data-item="{e(el.get("item"))}" '
+                           f'data-src="{e(" ".join(srcs))}" data-main="{1 if el.get("main", True) else 0}">'
                            f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{col}" stroke-width="2"{dash} marker-end="url(#tb)"/>'
-                           f'<rect x="{cx - w / 2:.1f}" y="{cy - 11:.1f}" width="{w:.1f}" height="22" rx="11" fill="#fff"{border}{dash}/>'
+                           f'<rect x="{cx - w / 2:.1f}" y="{cy - 11:.1f}" width="{w:.1f}" height="22" rx="11" fill="{fill}"{border}{dash}/>'
                            f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle" fill="{col}">⊣ {e(name)}</text></g>')
         res.append("</g>")
         return res

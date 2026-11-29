@@ -127,7 +127,7 @@ def items_section(P):
             f'{"".join(rows)}</table></div>')
 
 
-STATE_JA = {"agree": "一致", "differ": "ずれ", "nodata": "データなし"}
+STATE_JA = {"agree": "一致", "broad": "広い", "differ": "ずれ", "insufficient": "データ不足"}
 
 
 def groups_section(P):
@@ -135,7 +135,10 @@ def groups_section(P):
     if not any(r["rows"] for r in review):
         return ""
     _, hs = P.highlight_set()
-    tot = {"agree": 0, "differ": 0, "nodata": 0}
+    tot = {"agree": 0, "broad": 0, "differ": 0, "insufficient": 0}
+    for r in review:
+        for x in r["rows"]:
+            x["state"] = lit.assignment_review(P, x["item"])["verdict"]
     blocks, summary = [], []
     for r in review:
         g, rows = r["group"], r["rows"]
@@ -147,7 +150,7 @@ def groups_section(P):
         color = e(g.get("color"))
         summary.append(f'<tr><td><a href="#grp-{e(g["id"])}"><span class="chip" style="border-color:{color};background:{color}22">'
                        f'{e(g.get("label"))}</span></a></td><td class="p">{len(rows)}</td><td class="p">{cnt["agree"]}</td>'
-                       f'<td class="p">{cnt["differ"]}</td><td class="p">{cnt["nodata"]}</td>'
+                       f'<td class="p">{cnt["broad"]}</td><td class="p">{cnt["differ"]}</td><td class="p">{cnt["insufficient"]}</td>'
                        f'<td class="note">{e(", ".join(lit.keys_of(g)))}</td></tr>')
         lis = []
         for x in rows:
@@ -155,9 +158,9 @@ def groups_section(P):
             links = " ".join(f'<a class="chip" href="{e(l["url"])}" target="_blank" rel="noopener">{e(l["label"])}</a>'
                              for l in P.links_of_item(it))
             st = STATE_JA[x["state"]]
-            cls = {"agree": "ok", "differ": "bad", "nodata": ""}[x["state"]]
-            why = ("名前がデータベースで見つからない" if x["unresolved"] else "標的の記録がない") if x["state"] == "nodata" \
-                else ", ".join(x["keys"][:8])
+            cls = {"agree": "ok", "differ": "bad", "broad": "inf", "insufficient": ""}[x["state"]]
+            why = ("名前がデータベースで見つからない" if x["unresolved"] else "分類のほかに言い分がない") \
+                if x["state"] == "insufficient" else ", ".join(x["keys"][:8])
             lis.append(f'<li><a href="#item-{e(x["item"])}">{e(x["name"])}</a> <span class="chip {cls}">{st}</span> '
                        f'<span class="note">{e(why)}</span> {links}</li>')
         blocks.append(f'<details class="grp" id="grp-{e(g["id"])}"><summary><span class="chip" style="border-color:{color};'
@@ -165,10 +168,10 @@ def groups_section(P):
     src = hs.get("items_src")
     return (f'<h2 id="groups">組と化合物（{e(hs.get("title"))}）</h2>'
             f'<p class="note">組の割り当ては{("資料 " + e(src) + " から") if src else "手で付けたもの"}。'
-            '「一致」はデータベース（ChEMBL の作用機序と測定値）の標的が組の遺伝子に入るもの、「ずれ」は入らないもの、'
-            f'「データなし」は名前が見つからないか標的の記録がないもの。合計：一致 {tot["agree"]}、ずれ {tot["differ"]}、'
-            f'データなし {tot["nodata"]}。</p><div class="scroll"><table><tr><th>組</th><th>化合物</th><th>一致</th><th>ずれ</th>'
-            f'<th>データなし</th><th>組の遺伝子</th></tr>{"".join(summary)}</table></div>' + "".join(blocks))
+            '主な標的（説明、なければ測定の主、なければ論文）が分類の中なら「一致」、中と外の両方なら「広い」、外なら「ずれ」、'
+            f'分類のほかに言い分がなければ「データ不足」。合計：一致 {tot["agree"]}、広い {tot["broad"]}、ずれ {tot["differ"]}、'
+            f'データ不足 {tot["insufficient"]}。</p><div class="scroll"><table><tr><th>組</th><th>化合物</th><th>一致</th><th>広い</th>'
+            f'<th>ずれ</th><th>データ不足</th><th>組の鍵</th></tr>{"".join(summary)}</table></div>' + "".join(blocks))
 
 
 def matrix_section(P):

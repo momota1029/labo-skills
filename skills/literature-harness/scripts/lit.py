@@ -70,6 +70,13 @@ DEFAULT_SCHEMA = {
     "matrix": ["intervention", "readout"],   # rows and columns of the item table on the survey page
     "key_role": "target",           # the role whose values are keys (what diagram nodes and groups hold)
 }
+
+# Sources that say where an item acts, strongest last. kind -> label. `classification` names a group;
+# `description` is a vendor's or author's statement; `target-activity` and `mechanism` are measured or
+# curated database records (`target.main` marks the strongest); `effect` is a paper's record.
+ASSIGNMENT_SOURCES = [("classification", "分類"), ("description", "説明"), ("mechanism", "測定"),
+                      ("target-activity", "測定"), ("effect", "論文")]
+VERDICT_JA = {"agree": "一致", "broad": "広い", "differ": "ずれ", "insufficient": "データ不足"}
 DIRECTIONS = set(DEFAULT_SCHEMA["directions"])
 MOLAR = {"M": 1.0, "mM": 1e-3, "uM": 1e-6, "µM": 1e-6, "μM": 1e-6, "nM": 1e-9, "pM": 1e-12}
 OTHER_UNITS = {"%", "fold", "mg/kg", "p", "count", "ratio", "a.u."}
@@ -928,11 +935,15 @@ def auto_interventions(P, dg):
     only = set(dg.get("auto_items") or [])
     out, seen = [], set()
     for rid, r in P.records.items():
-        if r.get("kind") not in ("mechanism", "target-activity", "classification"):
+        if r.get("kind") not in ("mechanism", "target-activity", "classification", "description"):
             continue
         a = r.get("about") or {}
         item = a.get(P.schema["subject"])
-        genes = keys_of(r.get("value") or {}) if r.get("kind") == "classification" else [a.get(P.schema.get("key_role", "target"))]
+        genes = keys_of(r.get("value") or {}) if r.get("kind") in ("classification", "description") \
+            else [a.get(P.schema.get("key_role", "target"))]
+        source = {"classification": "class", "description": "description", "mechanism": "measured",
+                  "target-activity": "measured"}[r.get("kind")]
+        main = r.get("kind") != "target-activity" or (r.get("target") or {}).get("main", True)
         gene = next((g for g in genes if g in by_gene), None)
         it = P.item(item) or {}
         if gene is None or (only and item not in only) or it.get("same_as"):
@@ -942,9 +953,13 @@ def auto_interventions(P, dg):
             for el in out:
                 if (el["item"], el["at"]) == key:
                     el["basis"].append(rid)
+                    if source not in el["sources"]:
+                        el["sources"].append(source)
+                    el["main"] = el["main"] or main
             continue
         seen.add(key)
-        out.append({"id": f"x-{item}-{by_gene[gene]}", "item": item, "at": by_gene[gene], "basis": [rid], "auto": True})
+        out.append({"id": f"x-{item}-{by_gene[gene]}", "item": item, "at": by_gene[gene], "basis": [rid], "auto": True,
+                    "sources": [source], "main": main})
     claimed = {(el.get("item"), el.get("at")) for el in dg.get("interventions") or []}
     return [el for el in out if (el["item"], el["at"]) not in claimed]
 
@@ -1493,6 +1508,102 @@ def group_review(P, set_id=None):
     return sid, out
 
 
+def assignment_review(P, iid):
+    """Where an item acts, by source (分類, 説明, 測定, 論文), and a verdict comparing them with the
+    classification: agree (the main targets lie in the class), broad (in the class and also elsewhere),
+    differ (the main targets lie outside the class) or insufficient (only one source). Decides nothing
+    about which source is right."""
+    it = P.item(iid) or {}
+    ids = {iid} | ({it["same_as"]} if it.get("same_as") else set())
+    role = P.schema.get("key_role", "target")
+    src = {"分類": set(), "説明": set(), "測定（主）": set(), "測定（他）": set(), "論文": set()}
+    for r in P.records.values():
+        a = r.get("about") or {}
+        if a.get(P.schema["subject"]) not in ids:
+            continue
+        k = r.get("kind")
+        if k == "classification":
+            src["分類"] |= set(keys_of(r.get("value") or {}))
+        elif k == "description":
+            src["説明"] |= set(keys_of(r.get("value") or {}))
+        elif k == "mechanism":
+            src["測定（主）"].add(a.get(role))
+        elif k == "target-activity":
+            main = (r.get("target") or {}).get("main", True)
+            src["測定（主）" if main else "測定（他）"].add(a.get(role))
+        elif k == "effect" and r.get("direction") is not None and a.get(role):
+            src["論文"].add(a.get(role))
+    src = {k: sorted(v - {None}) for k, v in src.items()}
+    cls = set(src["分類"])
+    main = set(src["説明"]) or set(src["測定（主）"]) or set(src["論文"])
+    others = sum(1 for k in ("説明", "測定（主）", "論文") if src[k])
+    if not cls or not main or others == 0:
+        verdict = "insufficient"
+    elif not (main & cls):
+        verdict = "differ"
+    elif main - cls:
+        verdict = "broad"
+    else:
+        verdict = "agree"
+    return {"sources": src, "verdict": verdict, "verdict_ja": VERDICT_JA[verdict]}
+
+
+def highlights_from_records(P, set_id, kind, field, depth, title=None, palette=None, names_field=None):
+    """A highlight set built from the records: one group per class path (cut at `depth`) found in
+    record[field] (a list of 'a / b / c' paths), holding the keys the records name."""
+    palette = palette or ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
+                          "#bcbd22", "#17becf", "#393b79", "#637939", "#8c6d31", "#843c39", "#7b4173", "#3182bd"]
+    role = P.schema.get("key_role", "target")
+    groups, names = {}, {}
+    nf = names_field or (field[:-2] + "_names" if field.endswith("es") else field + "_names")
+    for r in P.records.values():
+        if r.get("kind") != kind:
+            continue
+        v = r
+        for part in field.split("."):
+            v = v.get(part) if isinstance(v, dict) else None
+        nv = r   # readable names in a parallel list, e.g. target.class_names beside target.classes
+        for part in nf.split("."):
+            nv = nv.get(part) if isinstance(nv, dict) else None
+        for j, path in enumerate(v or []):
+            parts = [x.strip() for x in str(path).split("/") if x.strip()]
+            if len(parts) < depth:
+                continue
+            label = " / ".join(parts[:depth])
+            if isinstance(nv, list) and j < len(nv):
+                nparts = [x.strip() for x in str(nv[j]).split(" / ")]
+                if len(nparts) >= depth:
+                    names.setdefault(label, " / ".join(nparts[:depth]))
+            g = groups.setdefault(label, set())
+            key = (r.get("about") or {}).get(role)
+            if key:
+                g.add(key)
+    out = {"title": title or f"{field} の第 {depth} 段", "note": f"記録（{kind}）の {field} から自動で作った組",
+           "groups": []}
+    for i, (label, keys) in enumerate(sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))):
+        gid = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or f"g{i}"
+        readable = names.get(label)
+        short = readable.split(" / ")[-1] if readable else label.split(" / ")[-1]
+        same = [n for n in groups if n != label and (names.get(n) or n).split(" / ")[-1] == short]
+        if same:   # the same last name under two parents: say which parent
+            short = f"{short}（{(readable or label).split(' / ')[-2]}）"
+        g = {"id": gid, "label": short, "path": readable or label}
+        if readable:
+            g["code"] = label
+        out["groups"].append({**g,
+                              "color": palette[i % len(palette)], "keys": sorted(keys)})
+    hf = P.root / "pool/highlights" / f"{set_id}.yaml"
+    hf.parent.mkdir(parents=True, exist_ok=True)
+    hf.write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
+    return out
+
+
+def cmd_highlights_from_records(P, a):
+    out = highlights_from_records(P, a.set, a.kind, a.field, a.depth, a.title, names_field=a.names_field)
+    print(f"{a.set}: {len(out['groups'])} groups")
+    return 0
+
+
 def cmd_html(P, a):
     import atlas_html
     out = Path(a.out).resolve() if a.out else P.path("out", "out")
@@ -1520,6 +1631,9 @@ def main(argv=None):
     s = sub.add_parser("items-import"); s.add_argument("file"); s.add_argument("--type"); s.add_argument("--src")
     s = sub.add_parser("groups-import"); s.add_argument("file"); s.add_argument("--set", required=True)
     s.add_argument("--item-col", default="Compound"); s.add_argument("--group-col", default="Target"); s.add_argument("--src")
+    s = sub.add_parser("highlights-from-records"); s.add_argument("--set", required=True); s.add_argument("--kind", required=True)
+    s.add_argument("--field", required=True); s.add_argument("--depth", type=int, default=3); s.add_argument("--title")
+    s.add_argument("--names-field", help="readable names beside --field (default: <field>_names, classes → class_names)")
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8766)
     s.add_argument("--no-build", action="store_true")
     a = ap.parse_args(argv)
@@ -1529,7 +1643,7 @@ def main(argv=None):
     return {"check": cmd_check, "status": cmd_status, "show": cmd_show, "fingerprints": cmd_fingerprints,
             "anchor": cmd_anchor, "search-diff": cmd_search_diff, "html": cmd_html, "queue": cmd_queue,
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
-            "groups-import": cmd_groups_import}[a.cmd](P, a)
+            "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records}[a.cmd](P, a)
 
 
 if __name__ == "__main__":

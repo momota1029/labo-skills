@@ -95,16 +95,42 @@ def lookup_exact(F, v):
     return []
 
 
-def target_genes(F, tid):
-    """Gene symbols of a ChEMBL target's components (a protein family or complex has several)."""
+def target_genes(F, tid, classes=False):
+    """Gene symbols of a ChEMBL target's components (a protein family or complex has several), its name,
+    type and organism; with classes, the protein classification paths of the components."""
     d = F.json(f"{CHEMBL}/target/{tid}.json")
-    genes = []
+    genes, paths, names = [], [], []
     for c in d.get("target_components") or []:
         for s in c.get("target_component_synonyms") or []:
             if s.get("syn_type") == "GENE_SYMBOL" and s.get("component_synonym") not in genes:
                 genes.append(s["component_synonym"])
                 break
-    return {"genes": genes, "organism": d.get("organism"), "type": d.get("target_type")}
+        if classes and c.get("component_id") is not None:
+            comp = F.json(f"{CHEMBL}/target_component/{c['component_id']}.json")
+            for pc in comp.get("protein_classifications") or []:
+                cl = F.json(f"{CHEMBL}/protein_classification/{pc['protein_classification_id']}.json")
+                path = " / ".join(x for x in str(cl.get("protein_class_desc") or "").split("  ") if x)
+                if path and path not in paths:
+                    paths.append(path)
+                    names.append(class_names(F, cl))
+    out = {"genes": genes, "organism": d.get("organism"), "type": d.get("target_type"), "name": d.get("pref_name")}
+    if classes:
+        out["classes"], out["class_names"] = paths, names
+    return out
+
+
+def class_names(F, cl):
+    """The readable path of a protein class ('Enzyme / Kinase / Protein Kinase'), walking up parent_id;
+    the same depth as protein_class_desc."""
+    chain, seen = [], set()
+    while cl and cl.get("protein_class_id") not in seen:
+        seen.add(cl.get("protein_class_id"))
+        chain.append(cl.get("pref_name") or cl.get("short_name") or "")
+        pid = cl.get("parent_id")
+        if not pid:
+            break
+        cl = F.json(f"{CHEMBL}/protein_classification/{pid}.json")
+    return " / ".join(reversed(chain))
 
 
 def add_target_genes(F, items):
@@ -128,35 +154,53 @@ def add_target_genes(F, items):
     return items
 
 
-def activity_targets(F, chembl_id, min_p=6.0, within=1.0, max_targets=6, cap=1000):
-    """Main human single-protein targets from measured activities: median pChEMBL per target, kept when
-    at least min_p and within `within` log units of the strongest; the number of documents is kept."""
-    rows = F.json(f"{CHEMBL}/activity.json?{q({'molecule_chembl_id': chembl_id, 'pchembl_value__gte': min_p, 'limit': cap, 'only': 'target_chembl_id,pchembl_value,document_chembl_id,target_organism'})}").get("activities") or []
+def activity_targets(F, chembl_id, min_p=None, within=1.0, max_targets=None, cap=1000, organisms=None):
+    """Every target with measured activity (pChEMBL) for the compound: median pChEMBL, number of
+    measurements and documents. Nothing is dropped unless min_p, max_targets or organisms are given;
+    `main` marks targets within `within` log units of the strongest. Filtering is the reader's choice."""
+    params = {'molecule_chembl_id': chembl_id, 'pchembl_value__isnull': 'false', 'limit': cap,
+              'only': 'target_chembl_id,pchembl_value,document_chembl_id,target_organism'}
+    if min_p is not None:
+        params['pchembl_value__gte'] = min_p
+    rows, offset = [], 0
+    while True:
+        page = F.json(f"{CHEMBL}/activity.json?{q(dict(params, offset=offset) if offset else params)}")
+        got = page.get("activities") or []
+        rows += got
+        total = (page.get("page_meta") or {}).get("total_count") or 0
+        offset += cap
+        if not got or offset >= total:
+            break
     by = {}
     for r in rows:
-        if r.get("target_organism") != "Homo sapiens" or not r.get("pchembl_value"):
+        if not r.get("pchembl_value") or (organisms and r.get("target_organism") not in organisms):
             continue
-        d = by.setdefault(r["target_chembl_id"], {"p": [], "docs": set()})
+        d = by.setdefault(r["target_chembl_id"], {"p": [], "docs": set(), "organism": r.get("target_organism")})
         d["p"].append(float(r["pchembl_value"]))
         d["docs"].add(r.get("document_chembl_id"))
     stats = []
     for tid, d in by.items():
         ps = sorted(d["p"])
         med = ps[len(ps) // 2] if len(ps) % 2 else (ps[len(ps) // 2 - 1] + ps[len(ps) // 2]) / 2
-        stats.append({"target": tid, "median_p": round(med, 2), "n": len(ps), "docs": len(d["docs"])})
+        stats.append({"target": tid, "median_p": round(med, 2), "n": len(ps), "docs": len(d["docs"]),
+                      "organism": d["organism"]})
     if not stats:
         return []
-    best = max(s["median_p"] for s in stats)
-    keep = sorted([s for s in stats if s["median_p"] >= best - within], key=lambda s: (-s["median_p"], -s["docs"]))
-    return keep[:max_targets]
+    human = [s["median_p"] for s in stats if s["organism"] == "Homo sapiens"] or [s["median_p"] for s in stats]
+    best = max(human)
+    for s in stats:
+        s["main"] = s["organism"] == "Homo sapiens" and s["median_p"] >= best - within
+    stats.sort(key=lambda s: (not s["main"], -s["median_p"], -s["docs"]))
+    return stats[:max_targets] if max_targets else stats
 
 
-def add_activity_targets(F, items, **kw):
-    """Fill activity_targets[] (with genes of single-protein targets) for resolved items."""
+def add_activity_targets(F, items, classes=True, refresh=False, **kw):
+    """Fill activity_targets[] for resolved items: every measured target with its genes, type, name,
+    organism and protein classes; `main` marks the strongest human targets."""
     cache = {}
     for it in items:
         cid = (it.get("ids") or {}).get("chembl")
-        if not cid or it.get("same_as") or it.get("activity_targets") is not None:
+        if not cid or it.get("same_as") or (it.get("activity_targets") is not None and not refresh):
             continue
         try:
             tg = activity_targets(F, cid, **kw)
@@ -166,13 +210,15 @@ def add_activity_targets(F, items, **kw):
         for s in tg:
             if s["target"] not in cache:
                 try:
-                    cache[s["target"]] = target_genes(F, s["target"])
+                    cache[s["target"]] = target_genes(F, s["target"], classes=classes)
                 except Exception:   # noqa: BLE001
                     cache[s["target"]] = {}
             info = cache[s["target"]]
-            if info.get("type") == "SINGLE PROTEIN":
-                s["genes"] = info.get("genes") or []
-        it["activity_targets"] = [s for s in tg if s.get("genes")]
+            s["genes"] = info.get("genes") or []
+            for k in ("type", "name", "classes", "class_names"):
+                if info.get(k):
+                    s[k] = info[k]
+        it["activity_targets"] = tg
     return items
 
 
@@ -197,15 +243,20 @@ def mechanism_records(items, src="src-chembl", release=None):
                     r["src_release"] = release
                 recs.append(r)
         for s in it.get("activity_targets") or []:
+            if s.get("organism") not in (None, "Homo sapiens"):
+                continue   # kept on the item; records name human genes only
             for g in s.get("genes") or []:
                 rid = f"act-{it['id']}-{g}"
                 if any(r["id"] == rid for r in recs) or any(r["id"] == f"mech-{it['id']}-{g}" for r in recs):
                     continue
                 r = {"id": rid, "kind": "target-activity", "src": src,
-                     "loc": f"ChEMBL activities of {cid} on {s['target']} (pChEMBL ≥ 6)", "extraction": "database",
+                     "loc": f"ChEMBL activities of {cid} on {s['target']} (all with a pChEMBL value)", "extraction": "database",
                      "provenance": "cited", "origin": {"ref": f"{s['docs']} documents in ChEMBL"},
                      "about": {"intervention": it["id"], "target": g},
-                     "value": s["median_p"], "unit": "p", "n": {"measurements": s["n"], "documents": s["docs"]}}
+                     "value": s["median_p"], "unit": "p", "n": {"measurements": s["n"], "documents": s["docs"]},
+                     "target": {"chembl": s["target"], "name": s.get("name"), "type": s.get("type"),
+                                "classes": s.get("classes") or [], "class_names": s.get("class_names") or [],
+                                "main": bool(s.get("main"))}}
                 if release:
                     r["src_release"] = release
                 recs.append(r)
@@ -274,6 +325,7 @@ def main(argv=None):
     ap.add_argument("--src", help="source card of the database (for example src-chembl)")
     ap.add_argument("--thorough", action="store_true", help="also exact name and synonym lookups (slow)")
     ap.add_argument("--targets", action="store_true", help="add target genes and write pool/records/mechanisms.yaml")
+    ap.add_argument("--refresh", action="store_true", help="fetch the measured targets again")
     a = ap.parse_args(argv)
     P = lit.Project(a.root)
     F = Fetcher(P.path("cache", "cache"), offline=a.offline, delay=(P.cfg.get("fetch") or {}).get("delay", 0.3))
@@ -285,7 +337,7 @@ def main(argv=None):
     items = resolve_items(F, items, src=a.src, thorough=a.thorough)
     if a.targets:
         items = add_target_genes(F, items)
-        items = add_activity_targets(F, items)
+        items = add_activity_targets(F, items, refresh=a.refresh)
         src = P.sources.get(a.src or "src-chembl")
         recs = mechanism_records(items, a.src or "src-chembl", str(src.get("release")) if src is not None else None)
         (P.root / "pool/records").mkdir(parents=True, exist_ok=True)

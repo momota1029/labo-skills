@@ -21,10 +21,13 @@ L bib [--out FILE]              # bibliography from the source cards
 L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
 L html [--route R] [--out DIR]  # local pages
 L serve [--port 8766]           # pages on this machine; comments saved to reviews/comments/
+L groups-import TABLE --set S [--item-col C] [--group-col G] [--src SRC]   # items into groups, with records
+L highlights-from-records --set S --kind K --field F [--depth N] [--names-field NF]   # a highlight set from record fields
 python3 <skill>/scripts/search.py --root <project> --id S (--query TEXT [--filter F] | --seed SRC --direction backward|forward) [--items ID...] [--terms SRC]
 python3 <skill>/scripts/pubmed.py --root <project> --id S --query TERM [--items ID...] [--terms SRC]
-python3 <skill>/scripts/resolve_items.py --root <project> [--src SRC] [--thorough] [--targets] [--offline]
+python3 <skill>/scripts/resolve_items.py --root <project> [--src SRC] [--thorough] [--targets] [--refresh] [--offline]
 python3 <skill>/scripts/pmc.py --root <project> --pmc PMC123 --id src-name [--figures] [--offline]
+python3 <skill>/scripts/vendor_pages.py --root <project> --dir FOLDER --src SRC
 python3 <skill>/scripts/fetch.py --root <project> [--only CLASS...] [--offline] [--markers-only] [--diagrams]
 ```
 
@@ -334,6 +337,25 @@ url = "https://shop.example/search?q={base}"   # {name}, {base} (salt words drop
 An item belongs to a group when the group lists it or one of its genes (given by hand, or from its
 mechanisms and measured-activity targets). Nodes take the colour of the active set; the reader switches
 sets on the diagram page and filters items by group on the survey page.
+
+## Sources of an item's targets
+
+| record kind | label | from |
+|---|---|---|
+| `classification` | 分類 | `lit.py groups-import TABLE --set SET --item-col C --group-col G --src SRC` (value: group, keys) |
+| `description` | 説明 | `vendor_pages.py --dir FOLDER --src SRC` on saved pages (value: keys, values, text_fp, file) |
+| `mechanism`, `target-activity` | 測定 | `resolve_items.py --targets [--refresh]` (every measured target, all result pages; `target.main`, `target.classes`, `target.class_names`) |
+| `effect` | 論文 | records from papers |
+
+`lit.assignment_review(P, item)` returns the keys per source and a verdict (agree, broad, differ,
+insufficient). Automatic marks carry `sources` and `main`; the page has switches per source (分類, 説明,
+測定（主）, 測定（他）, 論文). `[vendor].sections` names the description headings and `[vendor].names` adds
+name → keys pairs to the vocabulary used to find targets in the text.
+
+`lit.py highlights-from-records --set S --kind target-activity --field target.classes --depth 4` writes a
+highlight set with one group per class path cut at that depth. Labels come from the readable names beside
+the field (`--names-field`, default `<field>_names`, so `target.classes` → `target.class_names`); a last name
+shared by two parents gets the parent in brackets, and the short code path stays in `code`.
 
 ## Taking in an open-access article
 

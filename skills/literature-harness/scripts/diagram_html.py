@@ -72,6 +72,10 @@ function show(dg,id){var d=(DATA[dg]||{})[id];var p=document.getElementById('det
  var h='<h4>'+esc(d.title)+'</h4><p class="note">'+esc(st)+'</p>';
  if(d.note)h+='<p class="note">'+esc(d.note)+'</p>';
  if(d.links&&d.links.length)h+='<p>'+d.links.map(function(l){return '<a class="chip" href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label)+'</a>';}).join(' ')+'</p>';
+ if(d.assign){var A=d.assign;h+='<p><b>どこに効くか（言い分ごと）</b> <span class="chip '+({'一致':'ok','ずれ':'bad'}[A.verdict]||'')+'">'+esc(A.verdict)+'</span></p><table>';
+  Object.keys(A.sources).forEach(function(k){h+='<tr><th>'+esc(k)+'</th><td>'+(A.sources[k].length?esc(A.sources[k].join(', ')):'<span class="note">なし</span>')+'</td></tr>';});
+  h+='</table>';if(A.offmap.length)h+='<p class="note">地図にない標的：'+esc(A.offmap.slice(0,30).join(', '))+(A.offmap.length>30?' ほか '+(A.offmap.length-30)+' 件':'')+'</p>';
+  if((d.placed_by||[]).length)h+='<p class="note">この印を置いた言い分：'+esc(d.placed_by.map(function(s){return {'class':'分類','description':'説明','measured':'測定','literature':'論文'}[s]||s;}).join('・'))+'</p>';}
  if(d.mechanisms&&d.mechanisms.length)h+='<p class="note">作用（ChEMBL）：'+esc(d.mechanisms.join('、'))+'</p>';
  if(d.desc)h+='<p>'+esc(d.desc)+'</p>';
  if(d.pathway){h+='<p class="note">根拠の経路（Reactome）：'+esc(d.pathway.name||'')+' <code>'+esc(d.pathway.id)+'</code>。両端の遺伝子がこの経路に含まれることを検査で確かめた。</p>';
@@ -107,6 +111,12 @@ document.querySelectorAll('svg.dg .el').forEach(function(g){g.addEventListener('
  var ps=[].slice.call(document.querySelectorAll('p.st[data-dg="'+g.dataset.dg+'"]')).filter(function(p){return (' '+p.dataset.refs+' ').indexOf(' '+g.dataset.el+' ')>=0;});
  document.querySelectorAll('p.st.on').forEach(function(x){x.classList.remove('on');});ps.forEach(function(p){p.classList.add('on');});
  if(ps.length){var r=ps[0].getBoundingClientRect();if(r.top<70||r.bottom>innerHeight)ps[0].scrollIntoView({block:'center',behavior:'smooth'});}});});
+function srcFilter(dg){var sec=document.getElementById('dg-'+dg);if(!sec)return;var on={};
+ sec.querySelectorAll('.srcbar input').forEach(function(c){on[c.dataset.src]=c.checked;});
+ sec.querySelectorAll('svg.dg .mk').forEach(function(m){var ss=(m.dataset.src||'').split(' ');var ok=ss.some(function(s){
+   if(s==='measured')return m.dataset.main==='1'?on['measured']:on['measured-other'];return on[s];});m.style.display=ok?'':'none';});}
+document.querySelectorAll('.srcbar input').forEach(function(c){c.addEventListener('change',function(){srcFilter(c.dataset.dg);});});
+document.querySelectorAll('.srcbar').forEach(function(b){var c=b.querySelector('input');if(c)srcFilter(c.dataset.dg);});
 var FOCUS=JSON.parse((document.getElementById('dg-focus')||{}).textContent||'{}');
 function focusOn(dg,gid){var sec=document.getElementById('dg-'+dg);if(!sec)return;
  sec.querySelectorAll('.tbar button').forEach(function(b){b.classList.toggle('cur',b.dataset.g===gid);});
@@ -153,6 +163,17 @@ def highlight_bar(P):
             f'{opts}<option value="">色なし</option></select> 組は <code>pool/highlights/</code> で変えられる。</p>' + "".join(keys))
 
 
+SRC_LABEL = [("class", "分類", True), ("description", "説明", True), ("measured", "測定（主）", True),
+             ("measured-other", "測定（他）", False), ("literature", "論文", True)]
+
+
+def source_bar(did):
+    boxes = "".join(f'<label><input type="checkbox" data-dg="{e(did)}" data-src="{k}"{" checked" if on else ""}> {lab}</label> '
+                    for k, lab, on in SRC_LABEL)
+    return (f'<p class="note srcbar">印を置く言い分：{boxes}<span class="note">（点線の枠＝分類だけ、破線＝測定、'
+            '青い塗り＝説明、実線＝論文）</span></p>')
+
+
 def target_bar(P, did, fm):
     _, hs = P.highlight_set()
     btn = [f'<button class="cur" data-dg="{e(did)}" data-g="">すべて</button>']
@@ -166,7 +187,6 @@ def target_bar(P, did, fm):
 def group_lists(P, did, fm):
     _, review = lit.group_review(P)
     out = []
-    state_ja = {"agree": "一致", "differ": "ずれ", "nodata": "データなし"}
     for r in review:
         g = r["group"]
         if g.get("id") not in fm:
@@ -176,11 +196,13 @@ def group_lists(P, did, fm):
             it = P.item(x["item"]) or {}
             links = " ".join(f'<a class="chip" href="{e(l["url"])}" target="_blank" rel="noopener">{e(l["label"])}</a>'
                              for l in P.links_of_item(it))
-            cls = {"agree": "ok", "differ": "bad", "nodata": ""}[x["state"]]
-            lis.append(f'<li>{e(x["name"])} <span class="chip {cls}">{state_ja[x["state"]]}</span> '
+            rv = lit.assignment_review(P, x["item"])
+            cls = {"agree": "ok", "differ": "bad", "broad": "inf", "insufficient": ""}[rv["verdict"]]
+            lis.append(f'<li>{e(x["name"])} <span class="chip {cls}">{rv["verdict_ja"]}</span> '
                        f'<span class="note">{e(", ".join(x["keys"][:6]))}</span> {links}</li>')
         out.append(f'<div class="glist" data-dg="{e(did)}" data-g="{e(g["id"])}"><b>{e(g.get("label"))} の化合物 '
-                   f'{len(r["rows"])} 件</b><span class="note">（一致・ずれは、データベースの標的が組に入るかどうか）</span>'
+                   f'{len(r["rows"])} 件</b><span class="note">（一致：主な標的が分類の中、広い：分類の中と外の両方、'
+                   'ずれ：主な標的が分類の外、データ不足：分類のほかに言い分がない。主な標的は、説明があれば説明、なければ測定の主、なければ論文）</span>'
                    f'<ul>{"".join(lis) or "<li class=note>表に化合物がない</li>"}</ul></div>')
     return "".join(out)
 
@@ -202,7 +224,8 @@ def body(P, out):
         unver = sum(1 for d in data[did].values() if d["state"] == "unverified")
         head = (f'<section class="dgsec" id="dg-{e(did)}"><h2>{e(dg.get("title"))}</h2>'
                 f'<p class="note">{e(dg.get("intro"))} 要素 {n} のうち、論文に支えられたもの {solid}、未確認（灰色）{unver}。'
-                '線・箱・印を押すと根拠が出る。標的を選ぶと、その標的と上流・下流が光る。</p>' + (target_bar(P, did, fm) if fm else ""))
+                '線・箱・印を押すと根拠が出る。標的を選ぶと、その標的と上流・下流が光る。</p>' + (target_bar(P, did, fm) if fm else "")
+                + (source_bar(did) if any(x.get("auto") for x in lit.auto_interventions(P, dg)) else ""))
         aside = (f'<aside class="detail" id="detail-{e(did)}" data-title="図：{e(dg.get("title"))}" '
                  f'data-comment-label="図：{e(dg.get("title"))}"><p class="note">図の要素を押すと、ここに中身が出る。'
                  '文章を選ぶと、要素の ID つきでコメントできる。</p></aside>')

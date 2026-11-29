@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import os
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from adapters import openalex as OA  # noqa: E402
 from adapters import chem_items as CI  # noqa: E402
 from adapters import pubmed as PM  # noqa: E402
 from adapters import pmc as PMC  # noqa: E402
+from adapters import vendor_pages as VP  # noqa: E402
 
 SOURCE = """---
 id: {id}
@@ -578,6 +580,94 @@ class FocusTests(unittest.TestCase):
         self.assertTrue(pages)
 
 
+class AssignmentTests(unittest.TestCase):
+    """Where an item acts, by source: a catalogue class, a description, measurements, papers."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q hydrochloride, unresolved: toy}\n"
+          "- {id: it-p, name: compound-p, unresolved: toy}\n- {id: it-s, name: compound-s, unresolved: toy}\n"
+          "- {id: it-u, name: compound-u, unresolved: toy}\n")
+        w(self.r / "pool/highlights/hs.yaml", "title: Toy catalogue\ngroups:\n"
+          "- {id: ga, label: Kinase A, color: '#1f77b4', keys: [KINA], aliases: [KinA family]}\n"
+          "- {id: gb, label: Kinase B, color: '#2ca02c', keys: [KINB]}\n")
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[highlight]\ndefault = "hs"\n')
+        recs = [
+            {"id": f"cls-hs-{i}", "kind": "classification", "src": "src-db", "loc": f"row {n}", "extraction": "table",
+             "provenance": "primary", "about": {"intervention": i}, "value": {"group": "ga", "keys": ["KINA"]}}
+            for n, i in enumerate(["it-q", "it-p", "it-s", "it-u"], 1)]
+        recs += [
+            {"id": "act-it-q-KINA", "kind": "target-activity", "src": "src-db", "loc": "toy", "extraction": "database",
+             "provenance": "cited", "origin": {"ref": "toy"}, "about": {"intervention": "it-q", "target": "KINA"},
+             "value": 8.0, "unit": "p", "target": {"main": True, "classes": ["enzyme / kinase / toy family"]}},
+            {"id": "act-it-p-KINA", "kind": "target-activity", "src": "src-db", "loc": "toy", "extraction": "database",
+             "provenance": "cited", "origin": {"ref": "toy"}, "about": {"intervention": "it-p", "target": "KINA"},
+             "value": 7.5, "unit": "p", "target": {"main": True, "classes": ["enzyme / kinase / toy family"]}},
+            {"id": "act-it-p-KINB", "kind": "target-activity", "src": "src-db", "loc": "toy", "extraction": "database",
+             "provenance": "cited", "origin": {"ref": "toy"}, "about": {"intervention": "it-p", "target": "KINB"},
+             "value": 7.4, "unit": "p", "target": {"main": True, "classes": ["enzyme / kinase / other family"]}},
+            {"id": "act-it-s-KINB", "kind": "target-activity", "src": "src-db", "loc": "toy", "extraction": "database",
+             "provenance": "cited", "origin": {"ref": "toy"}, "about": {"intervention": "it-s", "target": "KINB"},
+             "value": 8.2, "unit": "p", "target": {"main": True, "classes": ["enzyme / kinase / other family"]}}]
+        import yaml
+        w(self.r / "pool/records/assign.yaml", yaml.safe_dump(recs, allow_unicode=True))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_verdicts(self):
+        P = L.Project(self.r)
+        got = {i: L.assignment_review(P, i)["verdict"] for i in ("it-q", "it-p", "it-s", "it-u")}
+        self.assertEqual(got, {"it-q": "agree", "it-p": "broad", "it-s": "differ", "it-u": "insufficient"})
+        self.assertEqual(L.assignment_review(P, "it-p")["sources"]["測定（主）"], ["KINA", "KINB"])
+
+    def test_description_from_saved_page_takes_precedence(self):
+        d = self.r / "saved"
+        d.mkdir()
+        (d / "page1.html").write_text("<html><head><title>compound-q hydrochloride | Toy vendor</title></head><body>"
+                                      "<h2>Biological Activity</h2><p>Selective inhibitor of Kinase B (IC50 = 12 nM); "
+                                      "weaker on KinA family (IC50 = 1.5 µM).</p><h2>Technical Data</h2><p>MW 300</p></body></html>")
+        (d / "unknown.txt").write_text("Biological Activity\nNothing to match.\n")
+        recs, unmatched = VP.read_pages(L.Project(self.r), d, "src-db")
+        self.assertEqual(unmatched, ["unknown.txt"])
+        self.assertEqual(recs[0]["about"], {"intervention": "it-q"})
+        self.assertEqual(recs[0]["value"]["keys"], ["KINB", "KINA"])
+        self.assertEqual([(v["value"], v["unit"]) for v in recs[0]["value"]["values"]], [(12.0, "nM"), (1.5, "µM")])
+        import yaml
+        w(self.r / "pool/records/desc.yaml", yaml.safe_dump(recs, allow_unicode=True))
+        rv = L.assignment_review(L.Project(self.r), "it-q")
+        self.assertEqual(rv["sources"]["説明"], ["KINA", "KINB"])
+        self.assertEqual(rv["verdict"], "broad")       # the description names KINB beside the class's KINA
+
+    def test_highlight_set_from_protein_classes(self):
+        P = L.Project(self.r)
+        out = L.highlights_from_records(P, "toy-classes", "target-activity", "target.classes", 3)
+        self.assertEqual([(g["label"], g["keys"]) for g in out["groups"]],
+                         [("other family", ["KINB"]), ("toy family", ["KINA"])])
+        self.assertIn("toy-classes", L.Project(self.r).highlights)
+
+    def test_highlight_set_uses_readable_names(self):
+        w(self.r / "pool/records/named.yaml", "- {id: n-1, kind: named-act, src: src-db, about: {intervention: it-q, target: KINA},\n"
+          "   target: {classes: [e / k / fam], class_names: [Enzyme / Kinase / Toy Family]}}\n"
+          "- {id: n-2, kind: named-act, src: src-db, about: {intervention: it-q, target: KINB},\n"
+          "   target: {classes: [e / c / fam], class_names: [Enzyme / Cyclase / Toy Family]}}\n")
+        out = L.highlights_from_records(L.Project(self.r), "toy-named", "named-act", "target.classes", 3)
+        got = sorted((g["label"], g["path"], g["code"]) for g in out["groups"])
+        self.assertEqual(got, [("Toy Family（Cyclase）", "Enzyme / Cyclase / Toy Family", "e / c / fam"),
+                               ("Toy Family（Kinase）", "Enzyme / Kinase / Toy Family", "e / k / fam")])
+
+    def test_marks_remember_their_sources(self):
+        w(self.r / "pool/diagrams/dg.yaml", "title: Toy\nauto_interventions: true\nnodes:\n"
+          "  A: {xy: [100, 100], label: A, keys: [KINA]}\n  B: {xy: [300, 100], label: B, keys: [KINB]}\n")
+        P = L.Project(self.r)
+        auto = {(x["item"], x["at"]): sorted(x["sources"]) for x in L.auto_interventions(P, P.diagrams["dg"])}
+        self.assertEqual(auto[("it-q", "A")], ["class", "measured"])
+        self.assertEqual(auto[("it-s", "B")], ["measured"])
+        self.assertEqual(auto[("it-u", "A")], ["class"])
+
+
 class FetchTests(unittest.TestCase):
     def test_cache_and_offline(self):
         calls = []
@@ -784,7 +874,7 @@ class DiagramTests(unittest.TestCase):
             {"target_chembl_id": "T-B", "pchembl_value": "7.1", "document_chembl_id": "D1", "target_organism": "Homo sapiens"},
             {"target_chembl_id": "T-C", "pchembl_value": "6.2", "document_chembl_id": "D3", "target_organism": "Homo sapiens"},
             {"target_chembl_id": "T-M", "pchembl_value": "9.0", "document_chembl_id": "D4", "target_organism": "Mus musculus"}]}
-        genes = {"T-A": "KINA", "T-B": "KINB", "T-C": "KINC"}
+        genes = {"T-A": "KINA", "T-B": "KINB", "T-C": "KINC", "T-M": "MKIN"}
 
         def opener(url):
             if "activity.json" in url:
@@ -795,11 +885,38 @@ class DiagramTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             f = F.Fetcher(Path(t) / "c", delay=0, opener=opener)
             items = CI.add_activity_targets(f, [{"id": "it-q", "ids": {"chembl": "C-1"}}])
-        tg = items[0]["activity_targets"]
-        self.assertEqual([(s["target"], s["median_p"], s["genes"]) for s in tg], [("T-A", 7.8, ["KINA"]), ("T-B", 7.1, ["KINB"])])
-        recs = CI.mechanism_records(items)
-        self.assertEqual([(r["id"], r["kind"], r["value"]) for r in recs],
-                         [("act-it-q-KINA", "target-activity", 7.8), ("act-it-q-KINB", "target-activity", 7.1)])
+        tg = items[0]["activity_targets"]   # everything kept; the strongest human targets marked main
+        self.assertEqual([(s["target"], s["median_p"], s["main"]) for s in tg],
+                         [("T-A", 7.8, True), ("T-B", 7.1, True), ("T-M", 9.0, False), ("T-C", 6.2, False)])
+        recs = CI.mechanism_records(items)       # records name human genes only
+        self.assertEqual([(r["id"], r["value"], r["target"]["main"]) for r in recs],
+                         [("act-it-q-KINA", 7.8, True), ("act-it-q-KINB", 7.1, True), ("act-it-q-KINC", 6.2, False)])
+
+    def test_activity_targets_read_every_page(self):
+        rows = [{"target_chembl_id": f"T-{i}", "pchembl_value": "7.0", "document_chembl_id": "D1",
+                 "target_organism": "Homo sapiens"} for i in range(5)]
+        seen = []
+
+        def opener(url):
+            off = int(re.search(r"offset=(\d+)", url).group(1)) if "offset=" in url else 0
+            seen.append(off)
+            return json.dumps({"activities": rows[off:off + 2], "page_meta": {"total_count": len(rows)}}).encode(), {}
+        with tempfile.TemporaryDirectory() as t:
+            f = F.Fetcher(Path(t) / "c", delay=0, opener=opener)
+            tg = CI.activity_targets(f, "C-1", cap=2)
+        self.assertEqual(seen, [0, 2, 4])
+        self.assertEqual(sorted(s["target"] for s in tg), [f"T-{i}" for i in range(5)])
+
+    def test_class_names_walk_up_the_parents(self):
+        tree = {1: {"protein_class_id": 1, "pref_name": "Enzyme", "parent_id": 0},
+                5: {"protein_class_id": 5, "pref_name": "Kinase", "parent_id": 1},
+                9: {"protein_class_id": 9, "pref_name": "Toy Family", "parent_id": 5}}
+
+        def opener(url):
+            return json.dumps(tree[int(url.rsplit("/", 1)[-1].replace(".json", ""))]).encode(), {}
+        with tempfile.TemporaryDirectory() as t:
+            f = F.Fetcher(Path(t) / "c", delay=0, opener=opener)
+            self.assertEqual(CI.class_names(f, tree[9]), "Enzyme / Kinase / Toy Family")
 
     def test_comments_are_saved_with_the_token(self):
         import threading

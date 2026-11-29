@@ -117,6 +117,20 @@ vendor's catalogue classes, a pathway, one's own list) needs only another file. 
 templates (`{name}`, `{base}`, `{id.<db>}`) give each item links to outside pages; they are links only,
 and nothing from those pages is copied unless its terms allow it.
 
+## Where an item acts: sources and verdicts
+
+A catalogue's class for an item can differ from what its description, the measurements or the papers say.
+Keep each as its own records: `classification` (a class from the user's table, `groups-import`),
+`description` (a vendor's or author's statement, from pages the user saved, `vendor_pages.py`),
+`mechanism` and `target-activity` (database; every measured target is kept, the strongest human ones marked
+`main`) and `effect` (papers). `assignment_review` compares them with the class: 一致 (the main targets lie
+in the class), 広い (in the class and outside), ずれ (outside), データ不足 (no source beside the class); the
+main targets are the description's, else the main measured ones, else the papers'. It decides nothing about
+which source is right. Diagrams draw each mark in the style of the strongest source that placed it, the
+reader chooses which sources to show, and the panel lists every source, the verdict and the targets that
+are not on the map. Keep all data; filtering is the reader's: highlight sets can be built from any record
+field (`highlights-from-records`, for example protein classes at a chosen depth).
+
 ## Pages and adapters
 
 `lit.py html` writes the diagram page when diagrams exist, the survey page (items and marks with a switch for marked items, the item × measure
@@ -125,7 +139,8 @@ the check report. Adapters under `scripts/adapters/` are optional: `biodb` build
 classes from biological databases (`fetch.py`; the index page then shows the atlas), `openalex` searches
 the literature, `pubmed` searches PubMed, `chem_items` resolves compound names and their targets (curated
 mechanisms and measured activities), `pmc` takes an open-access article in (licence read from the article,
-coverage skeleton, figures to the local cache). The core needs none of them. `lit.py serve` serves the
+coverage skeleton, figures to the local cache), `vendor_pages` reads pages the user saved by hand from a
+site that refuses automated access (never disguise the client to get past a site's refusal). The core needs none of them. `lit.py serve` serves the
 pages on this machine and saves the reader's comments to `reviews/comments/`, as writing-harness does;
 read new comment files at the start of each turn.
 
