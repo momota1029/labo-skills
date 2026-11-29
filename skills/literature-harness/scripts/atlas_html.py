@@ -350,7 +350,8 @@ def build(P, out, route=None):
     import survey_html
     pages = []
     global NAV
-    EXTRA_NAV[:] = [("diagrams.html", "図")] if P.diagrams else []
+    EXTRA_NAV[:] = ([("diagrams.html", "図")] if P.diagrams else []) + \
+        ([("vendor.html", "保存")] if (P.cfg.get("vendor") or {}).get("dir") else [])
     dg_stale = out / "diagrams.html"
     if P.diagrams:
         dg_body = diagram_html.body(P, out)
@@ -371,6 +372,10 @@ def build(P, out, route=None):
         pages.append(out / "diagrams.html")
     elif dg_stale.exists():
         dg_stale.unlink()
+    if (P.cfg.get("vendor") or {}).get("dir"):
+        import vendor_html
+        (out / "vendor.html").write_text(page("保存", vendor_html.body(P), title), encoding="utf-8")
+        pages.append(out / "vendor.html")
     # records
     rows = []
     for rid, r in sorted(P.records.items(), key=lambda kv: (P.record_file[kv[0]].name, kv[0])):

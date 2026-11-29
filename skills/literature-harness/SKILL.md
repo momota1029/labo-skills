@@ -128,7 +128,9 @@ in the class), 広い (in the class and outside), ずれ (outside), データ不
 main targets are the description's, else the main measured ones, else the papers'. It decides nothing about
 which source is right. Diagrams draw each mark in the style of the strongest source that placed it, the
 reader chooses which sources to show, and the panel lists every source, the verdict and the targets that
-are not on the map. Keep all data; filtering is the reader's: highlight sets can be built from any record
+are not on the map. A record names what its source named: declare families of keys in `vocab.yaml`
+(`fam: {keys: [K1, K2, …]}`) and keep the wording in `as_written`, so a paper's family is not recorded as one
+member (`KEY-NARROW`). Keep all data; filtering is the reader's: highlight sets can be built from any record
 field (`highlights-from-records`, for example protein classes at a chosen depth).
 
 ## Pages and adapters
@@ -140,7 +142,8 @@ classes from biological databases (`fetch.py`; the index page then shows the atl
 the literature, `pubmed` searches PubMed, `chem_items` resolves compound names and their targets (curated
 mechanisms and measured activities), `pmc` takes an open-access article in (licence read from the article,
 coverage skeleton, figures to the local cache), `vendor_pages` reads pages the user saved by hand from a
-site that refuses automated access (never disguise the client to get past a site's refusal). The core needs none of them. `lit.py serve` serves the
+site that refuses automated access (never disguise the client to get past a site's refusal; with `[vendor]`
+set, `vendor.html` under `serve` takes a pasted page or a bookmarklet click per item and files it). The core needs none of them. `lit.py serve` serves the
 pages on this machine and saves the reader's comments to `reviews/comments/`, as writing-harness does;
 read new comment files at the start of each turn.
 

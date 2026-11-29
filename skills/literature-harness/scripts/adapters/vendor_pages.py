@@ -21,7 +21,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import lit  # noqa: E402
 
-VALUE_RE = re.compile(r"\b(IC50|IC₅₀|Ki|Kd|EC50|EC₅₀)\s*(?:values?\s*)?(?:of|=|~|≈|:)?\s*(?:are\s*)?([\d.]+)\s*(?:-|–|to)?\s*([\d.]+)?\s*(pM|nM|µM|μM|uM|mM)",
+VALUE_RE = re.compile(r"\b(IC50|IC₅₀|Ki|Kd|EC50|EC₅₀)\s*(?:values?\s*)?(?:of|=|~|≈|:)?\s*(?:are\s*)?([\d.]+)\s*(-|–|to|and|,)?\s*([\d.]+)?\s*(pM|nM|µM|μM|uM|mM)",
                       re.I)
 
 
@@ -59,17 +59,29 @@ def section(text, headings):
 def vocabulary(P):
     """name -> keys, from keys themselves, protein names in records, group labels and aliases, and
     [vendor].names."""
-    names = {}
+    role = P.schema.get("key_role", "target")
+    keys = {}   # a name that is itself a key stands for that key only (EGFR is EGFR, not its group)
+    for r in P.records.values():
+        k = (r.get("about") or {}).get(role)
+        if k and len(P.key_members(k)) == 1:
+            keys[key(k)] = k
+    for hs in P.highlights.values():
+        for g in hs.get("groups") or []:
+            for k in lit.keys_of(g) if isinstance(g, dict) else []:
+                keys[key(k)] = k
+    names = {kk: {k} for kk, k in keys.items()}
 
-    def add(name, keys):
-        if name:
-            names.setdefault(key(name), set()).update(keys)
+    def add(name, ks):
+        if name and key(name) not in keys:
+            names.setdefault(key(name), set()).update(ks)
+    for canon, info in ((P.vocab or {}).get(role) or {}).items():   # families and their aliases, from vocab.yaml
+        if isinstance(info, dict):
+            for n in [canon] + list(info.get("aliases") or []):
+                add(n, P.key_members(canon))
     for hs in P.highlights.values():
         for g in hs.get("groups") or []:
             if isinstance(g, dict):
                 ks = lit.keys_of(g)
-                for k in ks:
-                    add(k, [k])
                 if ks:
                     for n in [g.get("label")] + list(g.get("aliases") or []):
                         add(n, ks)
@@ -78,8 +90,6 @@ def vocabulary(P):
         k = (r.get("about") or {}).get(P.schema.get("key_role", "target"))
         if k and v.get("name"):
             add(v["name"], [k])
-        if k:
-            add(k, [k])
     for n, ks in ((P.cfg.get("vendor") or {}).get("names") or {}).items():
         add(n, ks if isinstance(ks, list) else [ks])
     return names
@@ -103,27 +113,105 @@ def find_targets(text, names):
     return found
 
 
+SALT = re.compile(r"\s+(hydrochloride|dihydrochloride|mesylate|maleate|citrate|malate|succinate|camsylate|"
+                  r"trifluoroacetate|acetate)$", re.I)
+
+
+def item_names(P):
+    """normalised name (and name without a salt) -> item id."""
+    by_name = {key(it.get("name")): it["id"] for it in P.items or [] if isinstance(it, dict)}
+    by_name.update({key(SALT.sub("", it.get("name") or "")): it["id"] for it in P.items or [] if isinstance(it, dict)})
+    return by_name
+
+
+def match_item(P, *names):
+    by_name = item_names(P)
+    for n in names:
+        if n and by_name.get(key(str(n).split("|")[0])):
+            return by_name[key(str(n).split("|")[0])]
+    return None
+
+
+def config(P):
+    """[vendor]: dir (folder of saved pages), src (source card), link (which [links.<name>] opens an item's
+    page), label (the vendor's name)."""
+    v = P.cfg.get("vendor") or {}
+    return {"dir": P.root / v["dir"] if v.get("dir") else None, "src": v.get("src"), "link": v.get("link"),
+            "label": v.get("label") or v.get("link") or "vendor"}
+
+
+def file_name(name):
+    return re.sub(r"[^\w\-+(). ]+", "_", str(name)).strip()[:120] or "page"
+
+
+def save_page(P, item_id, text, title="", url=""):
+    """Save text the user copied from a page (or sent from a bookmarklet) as <item name>.txt in [vendor].dir,
+    then rewrite the description records. Returns {item, file, keys, warning}."""
+    cf = config(P)
+    if cf["dir"] is None or not cf["src"]:
+        raise ValueError("[vendor] dir and src are not set in harness.toml")
+    iid = item_id or match_item(P, title)
+    if iid is None:
+        return {"item": None, "warning": "どの項目のページか、題名から分からなかった"}
+    it = P.item(iid) or {}
+    cf["dir"].mkdir(parents=True, exist_ok=True)
+    f = cf["dir"] / f"{file_name(it.get('name') or iid)}.txt"
+    head = "".join(f"{k}: {v}\n" for k, v in (("Title", title), ("URL", url)) if v)
+    f.write_text(head + ("\n" if head else "") + text, encoding="utf-8")
+    warn = None
+    names = {key(it.get("name")), key(SALT.sub("", it.get("name") or ""))} - {""}
+    flat = key(text)
+    if not any(n in flat for n in names):
+        warn = f"貼った文に「{it.get('name')}」の名前が見当たらない（別の化合物のページかもしれない）"
+    recs = write_records(P)
+    rec = next((r for r in recs if r["about"].get(P.schema["subject"]) == iid), None)
+    return {"item": iid, "name": it.get("name"), "file": f.name, "keys": (rec or {}).get("value", {}).get("keys", []),
+            "warning": warn}
+
+
+def write_records(P):
+    cf = config(P)
+    recs, _ = read_pages(P, cf["dir"], cf["src"])
+    (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
+    (P.root / "pool/records/descriptions.yaml").write_text(
+        yaml.safe_dump(recs, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
+    return recs
+
+
+def saved_items(P):
+    cf = config(P)
+    if cf["dir"] is None or not cf["dir"].is_dir():
+        return set()
+    by_name = item_names(P)
+    return {by_name[key(f.stem.replace("_", " "))] for f in cf["dir"].iterdir()
+            if f.suffix.lower() in (".html", ".htm", ".txt") and key(f.stem.replace("_", " ")) in by_name}
+
+
 def read_pages(P, folder, src):
     headings = (P.cfg.get("vendor") or {}).get("sections") or ["Biological Activity", "Description"]
     names = vocabulary(P)
-    by_name = {key(it.get("name")): it["id"] for it in P.items or [] if isinstance(it, dict)}
-    by_name.update({key(re.sub(r"\s+(hydrochloride|dihydrochloride|mesylate|maleate|citrate|malate|succinate|"
-                               r"camsylate|trifluoroacetate|acetate)$", "", it.get("name") or "", flags=re.I)): it["id"]
-                    for it in P.items or [] if isinstance(it, dict)})
+    by_name = item_names(P)
     recs, unmatched = [], []
     for f in sorted(Path(folder).iterdir()):
         if f.suffix.lower() not in (".html", ".htm", ".txt"):
             continue
         title, text = page_text(f)
+        if not title and text.startswith("Title: "):
+            title = text.split("\n", 1)[0][7:]
         iid = None
         for cand in (title.split("|")[0], f.stem.replace("_", " ")):
             iid = iid or by_name.get(key(cand))
         if iid is None:
             unmatched.append(f.name); continue
         desc = section(text, headings) or text.strip()[:2000]
-        values = [{"measure": m.group(1).replace("₅₀", "50"), "value": float(m.group(2)),
-                   "upper": float(m.group(3)) if m.group(3) else None, "unit": m.group(4).replace("μ", "µ").replace("uM", "µM")}
-                  for m in VALUE_RE.finditer(desc)]
+        values = []
+        for m in VALUE_RE.finditer(desc):
+            v = {"measure": m.group(1).replace("₅₀", "50"), "value": float(m.group(2)),
+                 "unit": m.group(5).replace("μ", "µ").replace("uM", "µM")}
+            if m.group(4) and m.group(3) in ("and", ","):     # two values (often for two targets, in order)
+                values += [v, {**v, "value": float(m.group(4))}]
+            else:
+                values.append({**v, "upper": float(m.group(4))} if m.group(4) else v)
         recs.append({"id": f"desc-{iid}", "kind": "description", "src": src, "loc": f"{f.name}: {headings[0]}",
                      "extraction": "text", "provenance": "primary", "about": {P.schema["subject"]: iid},
                      "value": {"keys": find_targets(desc, names), "values": values, "text_fp": lit.sha8(lit.norm(desc)),
@@ -135,11 +223,11 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="vendor_pages.py")
     ap.add_argument("--root", default=".")
-    ap.add_argument("--dir", required=True)
-    ap.add_argument("--src", required=True)
+    ap.add_argument("--dir", help="default [vendor].dir")
+    ap.add_argument("--src", help="default [vendor].src")
     a = ap.parse_args(argv)
     P = lit.Project(a.root)
-    recs, unmatched = read_pages(P, a.dir, a.src)
+    recs, unmatched = read_pages(P, a.dir or config(P)["dir"], a.src or config(P)["src"])
     (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
     (P.root / "pool/records/descriptions.yaml").write_text(yaml.safe_dump(recs, allow_unicode=True, sort_keys=False,
                                                                           width=110), encoding="utf-8")

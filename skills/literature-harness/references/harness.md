@@ -149,6 +149,22 @@ checked numerically. Units outside the table (`M` … `pM`, `%`, `fold`, `mg/kg`
 directions are `CONFLICT`; `conflicts(P)` also lists potency spreads wider than one log unit, and
 `condition_diff` lists the condition fields that differ.
 
+## Families of keys
+
+A source often names a family where the records name members (a protein family for its isoforms, a method
+for its variants). Declare families in `pool/vocab.yaml` under the key role, with the members they stand for:
+
+```yaml
+target:
+  kin-family: {keys: [KINA1, KINA2, KINA3], aliases: ["kinase A family"]}
+```
+
+A record then names what its source named, and `as_written` keeps the source's wording. `P.key_members`
+expands a family wherever keys are compared (verdicts, highlight groups). `KEY-NARROW` warns when a record
+names fewer keys than `as_written` says, so a source's family is not quietly recorded as one of its members. Values of
+the key role need no vocabulary entry (keys are an open set) unless the project declares classes with
+members.
+
 ## Summary statements
 
 ```yaml
@@ -343,7 +359,7 @@ sets on the diagram page and filters items by group on the survey page.
 | record kind | label | from |
 |---|---|---|
 | `classification` | 分類 | `lit.py groups-import TABLE --set SET --item-col C --group-col G --src SRC` (value: group, keys) |
-| `description` | 説明 | `vendor_pages.py --dir FOLDER --src SRC` on saved pages (value: keys, values, text_fp, file) |
+| `description` | 説明 | pages the user saved (`vendor.html`, or `vendor_pages.py`; value: keys, values, text_fp, file) |
 | `mechanism`, `target-activity` | 測定 | `resolve_items.py --targets [--refresh]` (every measured target, all result pages; `target.main`, `target.classes`, `target.class_names`) |
 | `effect` | 論文 | records from papers |
 
@@ -356,6 +372,27 @@ name → keys pairs to the vocabulary used to find targets in the text.
 highlight set with one group per class path cut at that depth. Labels come from the readable names beside
 the field (`--names-field`, default `<field>_names`, so `target.classes` → `target.class_names`); a last name
 shared by two parents gets the parent in brackets, and the short code path stays in `code`.
+
+## Pages from a site that refuses automated access
+
+Nothing is fetched: the user's browser opens the pages. With
+
+```toml
+[vendor]
+dir = "input/vendor"      # saved pages, local only
+src = "src-vendor-pages"  # the source card
+link = "shop"             # which [links.<name>] opens an item's page
+label = "Shop"
+```
+
+`lit.py html` writes `vendor.html`: every item in the order worth doing (not yet saved, in the default
+highlight set, verdict ずれ → データ不足 → 広い → 一致), a link that opens the item's page, and a box.
+Under `lit.py serve`, pasting the copied page saves it as `<item name>.txt` in `[vendor].dir`, rewrites the
+description records and moves to the next item (`POST /api/vendor-page`, guarded by the token, which is kept
+in the cache folder so it survives a restart). The page also offers a bookmarklet that posts the page the
+browser is on, matched to an item by its title; when the title matches nothing the reply asks which item.
+A warning is shown when the pasted text does not name the item. `vendor_pages.py` does the same from the
+command line for files already in the folder. Never disguise the client to get past a site's refusal.
 
 ## Taking in an open-access article
 

@@ -641,6 +641,62 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(rv["sources"]["説明"], ["KINA", "KINB"])
         self.assertEqual(rv["verdict"], "broad")       # the description names KINB beside the class's KINA
 
+    def test_pasted_pages_are_saved_and_read(self):
+        import serve
+        import threading
+        import urllib.request
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlink = "shop"\nlabel = "Toy vendor"\n'
+                    '[links.shop]\nlabel = "Toy shop"\nurl = "https://shop.example/search?q={base}"\n')
+        w(self.r / "pool/vocab.yaml", "target:\n  kin-fam: {keys: [KINA, KINB], aliases: [KinAB]}\n"
+          "  KINB: {keys: [KINB], aliases: [Kinase-β]}\n")
+        P = L.Project(self.r)
+        res = VP.save_page(P, "it-p", "compound-p\nBiological Activity\nInhibits Kinase-β and KINA "
+                           "(IC50 values are 5 and 40 nM).\nTechnical Data\n")
+        self.assertEqual(res["keys"], ["KINB", "KINA"])          # KINA alone, not its colour group
+        self.assertIsNone(res["warning"])
+        rec = next(r for r in L.Project(self.r).records.values() if r.get("kind") == "description")
+        self.assertEqual([v["value"] for v in rec["value"]["values"]], [5.0, 40.0])
+        other = VP.save_page(P, "it-s", "another page\nBiological Activity\nKINB.\n")
+        self.assertIn("compound-s", other["warning"])             # the pasted text does not name the item
+        self.assertEqual(VP.saved_items(L.Project(self.r)), {"it-p", "it-s"})
+        out = self.r / "out"
+        atlas_html.build(L.Project(self.r), out)
+        page = (out / "vendor.html").read_text()
+        self.assertIn("https://shop.example/search?q=compound-u", page)
+        self.assertLess(page.index('data-item="it-u"'), page.index('data-item="it-p"'))   # not yet saved first
+        srv = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(self.r, out, "tok"))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            data = "title=compound-u%20%7C%20Toy%20vendor&url=x&text=Biological%20Activity%0AKINA".encode()
+            with urllib.request.urlopen(urllib.request.Request(base + "/api/vendor-page?t=tok", data=data)) as resp:
+                self.assertIn("compound-u", resp.read().decode())     # the bookmarklet's form, matched by title
+            with self.assertRaises(urllib.error.HTTPError) as no_token:
+                urllib.request.urlopen(urllib.request.Request(base + "/api/vendor-page", data=data))
+            no_token.exception.close()
+        finally:
+            srv.shutdown()
+        self.assertIn("it-u", VP.saved_items(L.Project(self.r)))
+
+    def test_a_family_key_stands_for_its_members(self):
+        import yaml
+        w(self.r / "pool/vocab.yaml", "target:\n  kin-fam: {keys: [KINA, KINB], aliases: [kinase family]}\n")
+        recs = [record("f-1", "src-paper-a", target="kin-fam", as_written="kinase family"),
+                record("f-2", "src-paper-a", target="KINA", as_written="kinase family"),
+                record("f-3", "src-paper-a", target="KINB")]
+        for x in recs:
+            x["about"]["intervention"] = "it-u"
+        w(self.r / "pool/records/fam.yaml", yaml.safe_dump(recs))
+        P = L.Project(self.r)
+        self.assertEqual(P.key_members("kin-fam"), ["KINA", "KINB"])
+        self.assertEqual(P.key_members("kinase family"), ["KINA", "KINB"])
+        self.assertEqual(P.key_members("KINC"), ["KINC"])
+        self.assertEqual(L.assignment_review(P, "it-u")["sources"]["論文"], ["KINA", "KINB"])
+        narrow = [c[2] for c in codes(self.r) if c[1] == "KEY-NARROW"]
+        self.assertEqual(narrow, ["f-2"])             # the paper said the family; the record named one member
+        self.assertNotIn("f-3", [c[2] for c in codes(self.r) if c[1] == "VOCAB"])   # plain keys need no vocab
+
     def test_highlight_set_from_protein_classes(self):
         P = L.Project(self.r)
         out = L.highlights_from_records(P, "toy-classes", "target-activity", "target.classes", 3)
@@ -825,7 +881,7 @@ class DiagramTests(unittest.TestCase):
         P = L.Project(self.r)
         it = P.item("it-q")
         self.assertEqual([g["id"] for g in P.groups_of_item(it)], ["ka"])
-        self.assertEqual(P.links_of_item(it), [{"label": "Toy shop", "url": "https://shop.example/search?q=compound-q"}])
+        self.assertEqual(P.links_of_item(it), [{"name": "shop", "label": "Toy shop", "url": "https://shop.example/search?q=compound-q"}])
         auto = L.auto_interventions(P, P.diagrams["dg-toy"])
         self.assertEqual([(x["item"], x["at"], x["basis"]) for x in auto], [("it-q", "KINA", ["mech-it-q-KINA"])])
         atlas_html.build(P, self.r / "out")

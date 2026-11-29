@@ -133,10 +133,13 @@ def fp_obj(obj, skip=("status", "note")):
     return sha8(json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str))
 
 
+FAST_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)   # libyaml when present; the same safe subset
+
+
 def load_yaml(path, default):
     if not path.exists():
         return default
-    v = yaml.safe_load(path.read_text(encoding="utf-8"))
+    v = yaml.load(path.read_text(encoding="utf-8"), Loader=FAST_LOADER)
     return default if v is None else v
 
 
@@ -284,7 +287,7 @@ class Project:
                 filled = re.sub(r"\{([^}]+)\}", lambda m: U.quote(str(vals[m.group(1)])), url)
             except KeyError:
                 continue
-            out.append({"label": conf.get("label", name), "url": filled})
+            out.append({"name": name, "label": conf.get("label", name), "url": filled})
         return out
 
     def depth(self, sid):
@@ -373,6 +376,17 @@ class Project:
         if item_id in (self.marks or {}):
             return list((self.marks[item_id] or {}).get("claims") or [])
         return None
+
+    def key_members(self, v):
+        """The keys a value of the key role stands for: a family declared in vocab.yaml under the key role
+        ({keys: [...]}, reached by its name or an alias) stands for its members; any other value for itself."""
+        if not v:
+            return []
+        fams = (self.vocab or {}).get(self.schema.get("key_role", "target")) or {}
+        for canon, info in fams.items():
+            if isinstance(info, dict) and info.get("keys") and (v == canon or v in (info.get("aliases") or [])):
+                return list(info["keys"])
+        return [v]
 
     def known_names(self):
         """Canonical names and their aliases from vocab.yaml, the items, and the class members."""
@@ -484,8 +498,17 @@ def check_records(P, E):
             if missing:
                 E.append(("WARN", "ROLE-MISSING", rid, f"no {', '.join(missing)} (required by [schema])"))
         check_ext(P, rid, r.get("ext"), E)
+        role = P.schema.get("key_role", "target")
+        if r.get("as_written") and about.get(role):
+            said = P.key_members(names.get(role, {}).get(r["as_written"], r["as_written"]))
+            got = P.key_members(about[role])
+            if len(said) > 1 and set(got) < set(said):
+                E.append(("WARN", "KEY-NARROW", rid, f"{role} {about[role]!r} is narrower than the source's "
+                          f"wording {r['as_written']!r} ({', '.join(said)})"))
         for field, val in about.items():
             known = names.get(field)
+            if field == role and not P.classes:
+                continue   # keys are an open set unless classes list their members; vocab.yaml declares families
             if known and isinstance(val, str) and val not in known:
                 E.append(("WARN", "VOCAB", rid, f"{field} {val!r} is not in vocab.yaml"))
         fig = r.get("figure")
@@ -1532,7 +1555,7 @@ def assignment_review(P, iid):
             main = (r.get("target") or {}).get("main", True)
             src["測定（主）" if main else "測定（他）"].add(a.get(role))
         elif k == "effect" and r.get("direction") is not None and a.get(role):
-            src["論文"].add(a.get(role))
+            src["論文"] |= set(P.key_members(a.get(role)))
     src = {k: sorted(v - {None}) for k, v in src.items()}
     cls = set(src["分類"])
     main = set(src["説明"]) or set(src["測定（主）"]) or set(src["論文"])
