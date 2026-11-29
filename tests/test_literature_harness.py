@@ -668,6 +668,45 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual([x["url"] for x in P.links_of_item(P.item("it-q")) if x["name"] == "shop"],
                          ["https://shop.example/products/compound-q-hydrochloride_77"])
 
+    def test_a_saved_page_is_filed_by_its_own_numbers_and_replaces_the_catalogue(self):
+        import yaml
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n'
+                    'id_pattern = "Catalog #:\\\\s*(\\\\d+)"\n')
+        w(self.r / "pool/records/cat.yaml", yaml.safe_dump([
+            {"id": "desc-it-q", "kind": "description", "src": "src-db", "loc": "row 1", "extraction": "table",
+             "provenance": "primary", "about": {"intervention": "it-q"}, "value": {"keys": ["KINA"], "text": "from the table"}}]))
+        P = L.Project(self.r)
+        P.item("it-q")["ids"] = {"shop": "11"}
+        P.item("it-s")["ids"] = {"shop": "22"}
+        (self.r / "harness.toml").write_text((self.r / "harness.toml").read_text().replace(
+            'label = "Toy vendor"', 'label = "Toy vendor"\nlink = "shop"'))
+        w(self.r / "pool/items.yaml", yaml.safe_dump(P.items, allow_unicode=True))
+        P = L.Project(self.r)
+        # one page listing two products: each part goes to its own item, whatever row was in hand
+        res = VP.save_page(P, "it-u", "search results\ncompound-q\nCatalog #: 11\nBiological Activity\n"
+                           "Inhibits KINA (IC50 = 2 nM).\ncompound-s\nCatalog #: 22\nBiological Activity\n"
+                           "Inhibits KINB.\n")
+        self.assertEqual([x["item"] for x in res["saved"]], ["it-q", "it-s"])
+        self.assertIn("compound-u", res["warning"])   # it says which item the page really was
+        P = L.Project(self.r)
+        self.assertEqual(P.records["desc-page-it-q"]["supersedes"], "desc-it-q")
+        self.assertNotIn("desc-it-q", P.live_records("description"))      # the catalogue line steps aside
+        self.assertEqual(P.records["desc-page-it-q"]["value"]["keys"], ["KINA"])
+        self.assertEqual(P.records["desc-page-it-s"]["value"]["keys"], ["KINB"])   # not the first block's
+        self.assertEqual(L.assignment_review(P, "it-q")["sources"]["説明"], ["KINA"])
+
+    def test_a_page_without_a_description_heading_is_flagged(self):
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n')
+        P = L.Project(self.r)
+        res = VP.save_page(P, "it-q", "Skip to main content\nHome\nProducts\ncompound-q\n"
+                           "Catalog #: 11\nSelective KINA inhibitor, a statement long enough to count\n")
+        self.assertIn("見出し", res["warning"])
+        rec = L.Project(self.r).records["desc-page-it-q"]
+        self.assertFalse(rec["value"]["from_heading"])
+        self.assertEqual(rec["value"]["text"], "Selective KINA inhibitor, a statement long enough to count")
+
     def test_each_source_is_judged_against_the_class(self):
         import yaml
         w(self.r / "pool/records/desc.yaml", yaml.safe_dump([

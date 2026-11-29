@@ -385,7 +385,7 @@ saving page by page:
 L descriptions-import TABLE... --src SRC --name-col C --target-col C --text-col C [--id-col C --id-db NAME]
 ```
 
-One `description` record per item: `keys` read from the description text, `target`/`target_keys` from the
+One `description` record per item (id `desc-<item>`): `keys` read from the description text, `target`/`target_keys` from the
 table's own class column (kept apart — that column is usually the very classification the description is
 compared against, so mixing them in would always agree), the text, the potency values and `as_written`.
 With `--id-col`/`--id-db` the table's own number goes into the item's ids, so `[links.<name>]` can build a
@@ -416,11 +416,19 @@ label = "Shop"
 
 `lit.py html` writes `vendor.html`: every item in the order worth doing (not yet saved, in the default
 highlight set, verdict ずれ → データ不足 → 広い → 一致), a link that opens the item's page, and a box.
-Under `lit.py serve`, pasting the copied page saves it as `<item name>.txt` in `[vendor].dir`, rewrites the
-description records and moves to the next item (`POST /api/vendor-page`, guarded by the token, which is kept
-in the cache folder so it survives a restart). The page also offers a bookmarklet that posts the page the
-browser is on, matched to an item by its title; when the title matches nothing the reply asks which item.
-A warning is shown when the pasted text does not name the item. `vendor_pages.py` does the same from the
+Under `lit.py serve`, pasting the copied page saves it in `[vendor].dir`, rewrites the records from the
+saved pages and moves to the next item (`POST /api/vendor-page`, guarded by the token, which is kept in the
+cache folder so it survives a restart). The page also offers a bookmarklet that posts the page the browser
+is on. `[vendor].map` draws the project's diagram beside the list: the nodes the current item acts on light
+up and the rest fade, so the reader sees where it acts while going through them.
+
+`[vendor].id_pattern` (a regex capturing the vendor's own number, matched against the items' `ids`) decides
+which item each part of a page belongs to, so a search-results page listing several products is split and
+filed correctly whatever row was in hand. Without it the page is filed by its title, or by the row, and a
+warning is shown when the text does not name that item. A page record supersedes the catalogue line for the
+same item (`supersedes`), so the table stays on record and the page is what counts; `P.live_records()`
+leaves superseded records out. A record whose description heading was not found is marked
+`from_heading: false` and warned about — usually a search-results page saved in place of a product page. `vendor_pages.py` does the same from the
 command line for files already in the folder. Never disguise the client to get past a site's refusal.
 
 ## Taking in an open-access article

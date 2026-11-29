@@ -56,6 +56,21 @@ def section(text, headings):
     return ""
 
 
+CHROME = re.compile(r"^(skip to|home$|products$|sign in|search for|having trouble|select a category|sort by|"
+                    r"best match|view (condensed|pricing)|compare \(|catalog #|citations \(|product documents|"
+                    r"alternate names|chemical name|purity|popular products|company information|support$|"
+                    r"stay connected|follow |privacy policy|© |clear all|\d+ results? for)", re.I)
+
+
+def first_sentence(text, least=25):
+    """The first line that reads like a statement, with the page's navigation dropped: what a search-results
+    page gives when it carries no description heading."""
+    for line in (x.strip() for x in str(text).splitlines()):
+        if len(line) >= least and not CHROME.match(line) and not line.endswith(":"):
+            return line
+    return ""
+
+
 def vocabulary(P):
     """name -> keys, from keys themselves, protein names in records, group labels and aliases, and
     [vendor].names."""
@@ -145,6 +160,41 @@ def match_item(P, *names):
     return None
 
 
+def ids_in(P, text):
+    """(vendor id, position) pairs found in the text by [vendor].id_pattern, which must capture the id.
+    A search-results page lists several products; each is filed to its own item."""
+    pat = (P.cfg.get("vendor") or {}).get("id_pattern")
+    if not pat:
+        return []
+    return [(m.group(1).strip(), m.start()) for m in re.finditer(pat, text or "")]
+
+
+def items_by_vendor_id(P):
+    db = (P.cfg.get("vendor") or {}).get("link") or "vendor"
+    out = {}
+    for it in P.items or []:
+        if isinstance(it, dict) and (it.get("ids") or {}).get(db):
+            out.setdefault(str(it["ids"][db]).lstrip("0") or "0", it["id"])
+    return out
+
+
+def split_by_id(P, text):
+    """[(item id, that product's part of the text)] when the page names catalogue numbers we know."""
+    found = ids_in(P, text)
+    if not found:
+        return []
+    by_id, out, prev_end = items_by_vendor_id(P), [], 0
+    for n, (vid, pos) in enumerate(found):
+        end = found[n + 1][1] if n + 1 < len(found) else len(text)
+        # a product's name sits just above its number; never reach back into the product before it
+        start = max(prev_end, text.rfind("\n", 0, max(0, pos - 120)) + 1)
+        prev_end = end
+        iid = by_id.get(str(vid).lstrip("0") or "0")
+        if iid is not None:
+            out.append((iid, text[start:end]))
+    return out
+
+
 def config(P):
     """[vendor]: dir (folder of saved pages), src (source card), link (which [links.<name>] opens an item's
     page), label (the vendor's name)."""
@@ -163,41 +213,64 @@ def save_page(P, item_id, text, title="", url=""):
     cf = config(P)
     if cf["dir"] is None or not cf["src"]:
         raise ValueError("[vendor] dir and src are not set in harness.toml")
-    iid = item_id or match_item(P, title)
-    if iid is None:
-        return {"item": None, "warning": "どの項目のページか、題名から分からなかった"}
-    it = P.item(iid) or {}
     cf["dir"].mkdir(parents=True, exist_ok=True)
-    f = cf["dir"] / f"{file_name(it.get('name') or iid)}.txt"
     head = "".join(f"{k}: {v}\n" for k, v in (("Title", title), ("URL", url)) if v)
-    f.write_text(head + ("\n" if head else "") + text, encoding="utf-8")
-    warn = None
-    names = {key(it.get("name")), key(SALT.sub("", it.get("name") or ""))} - {""}
-    flat = key(text)
-    if not any(n in flat for n in names):
-        warn = f"貼った文に「{it.get('name')}」の名前が見当たらない（別の化合物のページかもしれない）"
+    parts = split_by_id(P, text)          # the page's own catalogue numbers decide, not the row in hand
+    by_number = bool(parts)
+    if not parts:
+        iid = match_item(P, title) or item_id
+        if iid is None:
+            return {"item": None, "warning": "どの項目のページか、題名からも番号からも分からなかった"}
+        parts = [(iid, text)]
+    written = []
+    for iid, part in parts:
+        it = P.item(iid) or {}
+        f = cf["dir"] / f"{file_name(it.get('name') or iid)}.txt"
+        f.write_text(head + ("\n" if head else "") + part, encoding="utf-8")
+        written.append((iid, it.get("name"), f.name))
     recs = write_records(P)
-    rec = next((r for r in recs if r["about"].get(P.schema["subject"]) == iid), None)
-    return {"item": iid, "name": it.get("name"), "file": f.name, "keys": (rec or {}).get("value", {}).get("keys", []),
+    by_item = {(r.get("about") or {}).get(P.schema["subject"]): r for r in recs}
+    first = written[0]
+    warn = None
+    if not by_number:                 # filed on trust: say so when the text does not name the item
+        it = P.item(first[0]) or {}
+        names = {key(it.get("name")), key(SALT.sub("", it.get("name") or ""))} - {""}
+        if not any(n in key(text) for n in names):
+            warn = f"貼った文に「{it.get('name')}」の名前が見当たらない（別の化合物のページかもしれない）"
+    if not warn and any(not ((by_item.get(w[0]) or {}).get("value") or {}).get("from_heading") for w in written):
+        warn = (f"説明の見出し（{'・'.join(headings_of(P))}）が無かった。検索結果のページかもしれない"
+                "（製品ページを開いて保存すると、長い説明が入る）")
+    if item_id and item_id not in [w[0] for w in written]:
+        asked = (P.item(item_id) or {}).get("name") or item_id
+        warn = (f"このページは「{asked}」ではなく「{'、'.join(w[1] for w in written)}」のものだった（番号で振り分けた）"
+                + (f"。{warn}" if warn else ""))
+    return {"item": first[0], "name": first[1], "file": first[2],
+            "keys": (by_item.get(first[0]) or {}).get("value", {}).get("keys", []),
+            "text": ((by_item.get(first[0]) or {}).get("value") or {}).get("text", ""),
+            "saved": [{"item": w[0], "name": w[1], "keys": (by_item.get(w[0]) or {}).get("value", {}).get("keys", [])}
+                      for w in written],
             "warning": warn}
 
 
+PAGES_FILE = "pool/records/descriptions-pages.yaml"
+
+
 def write_records(P):
+    """Records from the saved pages, in their own file: a page record supersedes the catalogue line for the
+    same item, so the table stays on record and the page is what counts."""
     cf = config(P)
     recs, _ = read_pages(P, cf["dir"], cf["src"])
     (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
-    (P.root / "pool/records/descriptions.yaml").write_text(
+    (P.root / PAGES_FILE).write_text(
         yaml.safe_dump(recs, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
     return recs
 
 
 def saved_items(P):
-    cf = config(P)
-    if cf["dir"] is None or not cf["dir"].is_dir():
-        return set()
-    by_name = item_names(P)
-    return {by_name[key(f.stem.replace("_", " "))] for f in cf["dir"].iterdir()
-            if f.suffix.lower() in (".html", ".htm", ".txt") and key(f.stem.replace("_", " ")) in by_name}
+    """Items a saved page has been read for: the records say so, not the file names (a page may be filed
+    under one name and belong, by its own numbers, to another)."""
+    return {(r.get("about") or {}).get(P.schema["subject"]) for rid, r in P.records.items()
+            if rid.startswith("desc-page-")} - {None}
 
 
 def values_in(text):
@@ -213,8 +286,12 @@ def values_in(text):
     return values
 
 
+def headings_of(P):
+    return (P.cfg.get("vendor") or {}).get("sections") or ["Biological Activity", "Description"]
+
+
 def read_pages(P, folder, src):
-    headings = (P.cfg.get("vendor") or {}).get("sections") or ["Biological Activity", "Description"]
+    headings = headings_of(P)
     names = vocabulary(P)
     by_name = item_names(P)
     recs, unmatched = [], []
@@ -224,18 +301,30 @@ def read_pages(P, folder, src):
         title, text = page_text(f)
         if not title and text.startswith("Title: "):
             title = text.split("\n", 1)[0][7:]
-        iid = None
-        for cand in (title.split("|")[0], f.stem.replace("_", " ")):
-            iid = iid or by_name.get(key(cand))
-        if iid is None:
-            unmatched.append(f.name); continue
-        desc = section(text, headings) or text.strip()[:2000]
-        values = values_in(desc)
-        recs.append({"id": f"desc-{iid}", "kind": "description", "src": src, "loc": f"{f.name}: {headings[0]}",
-                     "extraction": "text", "provenance": "primary", "about": {P.schema["subject"]: iid},
-                     "value": {"keys": find_targets(desc, names), "values": values, "text_fp": lit.sha8(lit.norm(desc)),
-                               "file": str(f)}})
+        pieces = split_by_id(P, text)
+        if not pieces:
+            iid = next((by_name.get(key(c)) for c in (title.split("|")[0], f.stem.replace("_", " "))
+                        if by_name.get(key(c))), None)
+            if iid is None:
+                unmatched.append(f.name); continue
+            pieces = [(iid, text)]
+        for iid, part in pieces:
+            recs.append(one_record(P, iid, part, headings, names, src, f))
     return recs, unmatched
+
+
+def one_record(P, iid, text, headings, names, src, f):
+    """One description record for an item, from its part of a saved page."""
+    desc, from_heading = section(text, headings), True
+    if not desc:                      # no heading: a search-results page, or a page saved as plain text
+        desc, from_heading = first_sentence(text) or text.strip()[:600], False
+    values = values_in(desc)
+    older = f"desc-{iid}" if f"desc-{iid}" in P.records else None
+    return {"id": f"desc-page-{iid}", "kind": "description", "src": src, "loc": f"{f.name}: {headings[0]}",
+            **({"supersedes": older} if older else {}),
+            "extraction": "text", "provenance": "primary", "about": {P.schema["subject"]: iid},
+            "value": {"keys": find_targets(desc, names), "text": desc[:600], "values": values,
+                      "from_heading": from_heading, "text_fp": lit.sha8(lit.norm(desc)), "file": str(f)}}
 
 
 def main(argv=None):
@@ -246,9 +335,11 @@ def main(argv=None):
     ap.add_argument("--src", help="default [vendor].src")
     a = ap.parse_args(argv)
     P = lit.Project(a.root)
-    recs, unmatched = read_pages(P, a.dir or config(P)["dir"], a.src or config(P)["src"])
+    cf = config(P)
+    recs, unmatched = read_pages(P, a.dir or cf["dir"], a.src or cf["src"])
     (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
-    (P.root / "pool/records/descriptions.yaml").write_text(yaml.safe_dump(recs, allow_unicode=True, sort_keys=False,
-                                                                          width=110), encoding="utf-8")
-    print(f"{len(recs)} descriptions; files not matched to an item: {unmatched or '-'}")
+    (P.root / PAGES_FILE).write_text(yaml.safe_dump(recs, allow_unicode=True, sort_keys=False, width=110),
+                                     encoding="utf-8")
+    print(f"{len(recs)} descriptions from saved pages -> {PAGES_FILE}; "
+          f"files not matched to an item: {unmatched or '-'}")
     return 0

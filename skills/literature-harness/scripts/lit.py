@@ -176,6 +176,8 @@ class Project:
                     self.errors.append(("ERR", "DUPLICATE-ID", rid, f"{p.name} and {self.record_file[rid].name}"))
                     continue
                 self.records[rid], self.record_file[rid] = r, p
+        # a record may replace an older one for the same thing (a page read in place of a catalogue line)
+        self.superseded = {r["supersedes"] for r in self.records.values() if isinstance(r, dict) and r.get("supersedes")}
         self.classes = load_yaml(self.root / "pool/classes.yaml", [])
         self.markers = load_yaml(self.root / "pool/markers.yaml", [])
         self.map = load_yaml(self.root / "pool/map.yaml", {})
@@ -230,6 +232,11 @@ class Project:
 
     def direction_ja(self, d):
         return (self.schema.get("direction_labels") or {}).get(d, d)
+
+    def live_records(self, kind=None):
+        """Records still in force: a record another one supersedes is left out."""
+        return {rid: r for rid, r in self.records.items()
+                if rid not in self.superseded and (kind is None or r.get("kind") == kind)}
 
     def item(self, iid):
         for it in self.items or []:
@@ -485,6 +492,8 @@ def check_records(P, E):
             E.append(("WARN", "CITED-ORIGIN", rid, "a cited value names the original (origin.ref)"))
         if r.get("provenance") == "method-reading" and not r.get("ext"):
             E.append(("ERR", "REC-EXT", rid, "a record taken from a method-harness reading cites its cards (ext: [ns:id])"))
+        if r.get("supersedes") and r["supersedes"] not in P.records:
+            E.append(("WARN", "SUPERSEDES", rid, f"supersedes {r['supersedes']}, which is not in the records"))
         if r.get("same_data_as") and r["same_data_as"] not in P.records:
             E.append(("ERR", "SAME-DATA", rid, f"same_data_as {r['same_data_as']} not found"))
         if r.get("src_release") and src.get("release") and str(r["src_release"]) != str(src.get("release")):
@@ -960,7 +969,7 @@ def auto_interventions(P, dg):
             by_gene.setdefault(g, nid)
     only = set(dg.get("auto_items") or [])
     out, seen = [], set()
-    for rid, r in P.records.items():
+    for rid, r in P.live_records().items():
         if r.get("kind") not in ("mechanism", "target-activity", "classification", "description"):
             continue
         a = r.get("about") or {}
@@ -1654,7 +1663,7 @@ def assignment_review(P, iid):
     ids = {iid} | ({it["same_as"]} if it.get("same_as") else set())
     role = P.schema.get("key_role", "target")
     src = {"分類": set(), "説明": set(), "測定（主）": set(), "測定（他）": set(), "論文": set()}
-    for r in P.records.values():
+    for r in P.live_records().values():
         a = r.get("about") or {}
         if a.get(P.schema["subject"]) not in ids:
             continue

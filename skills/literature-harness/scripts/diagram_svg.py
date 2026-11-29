@@ -130,8 +130,9 @@ def svg(P, did, dg):
         genes = lit.keys_of(n)
         clickable = bool(n.get("claim") or n.get("basis") or genes)
         cls = " ".join(f"hl-{e(s)}-{e(g['id'])}" for s in P.highlights for gg in genes for g in P.groups_of_gene(gg, s))
-        open_ = (f'<g class="el node {cls}" tabindex="0" data-el="{e(nid)}" data-dg="{e(did)}">' if clickable
-                 else f'<g class="node {cls}" data-el="{e(nid)}" data-dg="{e(did)}">')
+        keys_attr = f' data-keys="{e(",".join(genes))}"' if genes else ""
+        open_ = (f'<g class="el node {cls}" tabindex="0" data-el="{e(nid)}" data-dg="{e(did)}"{keys_attr}>' if clickable
+                 else f'<g class="node {cls}" data-el="{e(nid)}" data-dg="{e(did)}"{keys_attr}>')
         fill = n.get("fill") or fill
         lines = str(label).split("\n")
         txt = "".join(f'<text x="{x:.1f}" y="{y + 4.5 + 15 * (i - (len(lines) - 1) / 2):.1f}" text-anchor="middle"'

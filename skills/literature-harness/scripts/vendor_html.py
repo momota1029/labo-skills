@@ -7,6 +7,7 @@ harness: the user's browser opens the pages."""
 import html as H
 import json
 
+import diagram_svg
 import lit
 from adapters import vendor_pages as VP
 
@@ -32,6 +33,13 @@ table.vt tr.cur{background:#fff6dd}table.vt tr.done td{color:#777}table.vt tr.ex
 table.vt tr{cursor:pointer}
 .bm{display:inline-block;padding:4px 10px;border:1px solid #1f5f8b;border-radius:14px;text-decoration:none}
 @media (max-width:600px){table.vt .wide{display:none}}
+.vmap{border:1px solid #e3e6ea;border-radius:8px;padding:8px;margin:10px 0;overflow:auto;max-height:46vh}
+.vmap svg{max-width:100%;height:auto}
+.vmap .el{opacity:.12;transition:opacity .15s}
+.vmap .el.lit{opacity:1}
+.vmap .mk,.vmap .marks-group{display:none}
+.vcur{font-size:.92rem;margin:6px 0}
+.vcur .was{color:#777}
 """
 
 JS = r"""
@@ -45,9 +53,22 @@ extra.addEventListener('change',function(){ setRows(); if(cur&&cur.style.display
 var cur=null, token=window.LIT_TOKEN||'';
 var box=document.getElementById('vbox'), msg=document.getElementById('vmsg'), name=document.getElementById('vname');
 var open=document.getElementById('vopen'), auto=document.getElementById('vauto'), cnt=document.getElementById('vcount');
-function setCur(tr){ if(cur)cur.classList.remove('cur'); cur=tr; if(!tr){name.textContent='すべて保存しました';open.style.display='none';return;}
+var map=document.getElementById('vmap'), now=document.getElementById('vnow');
+function litNodes(keys){ if(!map)return;
+  map.querySelectorAll('.el').forEach(function(e){e.classList.remove('lit');});
+  if(!keys||!keys.length)return;
+  map.querySelectorAll('[data-keys]').forEach(function(e){
+    var ks=(e.dataset.keys||'').split(','); if(ks.some(function(k){return keys.indexOf(k)>=0;}))e.classList.add('lit');});
+}
+function setCur(tr){ if(cur)cur.classList.remove('cur'); cur=tr; if(!tr){name.textContent='すべて保存しました';open.style.display='none';litNodes([]);return;}
   tr.classList.add('cur'); name.textContent=tr.dataset.name; open.href=tr.dataset.url||'#'; open.style.display=tr.dataset.url?'':'none';
-  box.value=''; }
+  box.value='';
+  var keys=(tr.dataset.keys||'').split(',').filter(Boolean); litNodes(keys);
+  if(now)now.innerHTML=(tr.dataset.src==='page'?'<b>製品ページ</b>':'<span class="was">カタログ</span>')+'：'+
+    (tr.dataset.text?esc(tr.dataset.text):'<span class="was">なし</span>')+
+    (keys.length?' <span class="was">／ 効く先：'+esc(keys.join(', '))+'</span>':'');
+}
+function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML;}
 function next(){ var i=rows.indexOf(cur); for(var k=1;k<=rows.length;k++){var r=rows[(i+k)%rows.length]; if(!r.classList.contains('done'))return r;} return null; }
 all.forEach(function(tr){ tr.addEventListener('click',function(ev){ if(ev.target.tagName==='A')return; setCur(tr); box.focus(); }); });
 setRows();
@@ -59,8 +80,9 @@ function send(text){
   fetch('/api/vendor-page?t='+encodeURIComponent(token),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({item:tr.dataset.item,text:text})}).then(function(r){return r.json();}).then(function(d){
     if(!d.ok){ msg.className='vmsg err'; msg.textContent='保存できませんでした：'+(d.error||''); return; }
-    tr.classList.add('done'); tr.querySelector('.st').textContent='保存済み';
+    tr.classList.add('done'); tr.querySelector('.st').textContent='製品ページ';
     tr.querySelector('.ks').textContent=(d.keys||[]).join(', ');
+    tr.dataset.keys=(d.keys||[]).join(','); tr.dataset.src='page'; tr.dataset.text=d.text||'';
     cnt.textContent=rows.filter(function(r){return r.classList.contains('done');}).length;
     msg.className='vmsg '+(d.warning?'warn':'ok');
     msg.textContent=tr.dataset.name+'：保存しました（読めた標的：'+((d.keys||[]).join(', ')||'なし')+'）'+(d.warning?' — '+d.warning:'');
@@ -99,22 +121,39 @@ def order(P):
     return rows, saved
 
 
+def map_html(P):
+    """The project's map, drawn once: as the reader moves through the items, the nodes the current item
+    acts on light up and the rest fade. Which diagram is [vendor].map, else the first one."""
+    did = (P.cfg.get("vendor") or {}).get("map") or next(iter(P.diagrams), None)
+    dg = P.diagrams.get(did) if did else None
+    if not dg:
+        return ""
+    return (f'<div class="vmap" id="vmap"><p class="note">{e(str(dg.get("title") or ""))}'
+            '：今の化合物が効く先が色つき。</p>' + diagram_svg.svg(P, did, dg) + '</div>')
+
+
 def body(P):
     cf = VP.config(P)
     rows, saved = order(P)
-    desc = {r["about"].get(P.schema["subject"]): r for r in P.records.values() if r.get("kind") == "description"}
+    desc = {r["about"].get(P.schema["subject"]): r for r in P.live_records("description").values()}
     trs = []
     listed = sum(1 for r in rows if r["listed"])
     for n, r in enumerate(rows, 1):
         it, done = r["item"], r["saved"]
+        d = desc.get(it["id"]) or {}
+        dv = d.get("value") if isinstance(d.get("value"), dict) else {}
+        from_page = str(d.get("id", "")).startswith("desc-page-")
         link = next((x for x in P.links_of_item(it) if x["name"] == cf["link"]), None)
         groups = r["group"] or "、".join(g.get("label", "") for g in P.groups_of_item(it))
         keys = ", ".join(((desc.get(it["id"]) or {}).get("value") or {}).get("keys") or [])
         cls = " ".join(x for x in ("done" if done else "", "" if r["listed"] else "extra") if x)
         trs.append(f'<tr data-item="{e(it["id"])}" data-name="{e(str(it.get("name")))}" data-url="{e(link["url"]) if link else ""}"'
+                   f' data-keys="{e(",".join(dv.get("keys") or []))}" data-src="{"page" if from_page else "catalogue"}"'
+                   f' data-text="{e(str(dv.get("text") or ""))}"'
                    f'{f" class=\"{cls}\"" if cls else ""}><td>{n}</td><td>{e(str(it.get("name")))}</td>'
                    f'<td class="wide">{e(groups)}</td><td>{e(r["review"]["verdict_ja"])}</td>'
-                   f'<td class="st">{"保存済み" if done else "まだ"}</td><td class="ks wide">{e(keys)}</td>'
+                   f'<td class="st">{"製品ページ" if from_page else ("保存済み" if done else "カタログ")}</td>'
+                   f'<td class="ks wide">{e(keys)}</td>'
                    f'<td>{f"<a href=\"{e(link["url"])}\" target=\"_blank\" rel=\"noopener\">開く</a>" if link else ""}</td></tr>')
     label = e(cf["label"])
     src = P.sources.get(next((r.get("src") for r in P.records.values() if r.get("kind") == "classification"), ""), {})
@@ -129,7 +168,8 @@ def body(P):
             '<li>下の枠に ⌘V。保存され、次の化合物に進む（「次を開く」がオンなら、次のページも開く）。</li></ol>'
             '<p style="display:none">もっと速く：<a class="bm" id="vbm" href="#">' + label + ' に保存</a> をブックマークバーへドラッグ。'
             + label + ' のページでそれを押すと、そのページが保存される（題名から化合物を当てる）。</p>'
-            '<div class="vq"><div class="vnow"><h3 id="vname"></h3><div class="row">'
+            + map_html(P) +
+            '<div class="vq"><div class="vnow"><h3 id="vname"></h3><p class="vcur" id="vnow"></p><div class="row">'
             '<a class="vbtn" id="vopen" target="_blank" rel="noopener" href="#">' + label + ' で開く</a>'
             '<label><input type="checkbox" id="vauto" checked> 貼ったら次を開く</label></div>'
             '<textarea id="vbox" placeholder="ここに ⌘V（ページ全体を貼ってよい）"></textarea>'

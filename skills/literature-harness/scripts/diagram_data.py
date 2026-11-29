@@ -119,8 +119,8 @@ def element_data(P, did, dg, assets):
                            "offmap": sorted({k for ks in rv["sources"].values() for k in ks} - on_map)}
             d["placed_by"] = el.get("sources") or []
             d["mechanisms"] = [m.get("what") for m in it.get("mechanisms") or [] if m.get("what")]
-            dr = next((r for r in P.records.values() if r.get("kind") == "description"
-                       and (r.get("about") or {}).get(P.schema["subject"]) == el.get("item")), None)
+            dr = next((r for r in P.live_records("description").values()
+                       if (r.get("about") or {}).get(P.schema["subject"]) == el.get("item")), None)
             if dr and isinstance(dr.get("value"), dict):
                 v = dr["value"]
                 d["vendor"] = {"text": v.get("text"), "target": v.get("target"), "loc": dr.get("loc"),
