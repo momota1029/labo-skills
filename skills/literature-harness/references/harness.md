@@ -23,6 +23,8 @@ L html [--route R] [--out DIR]  # local pages
 L serve [--port 8766]           # pages on this machine; comments saved to reviews/comments/
 L groups-import TABLE --set S [--item-col C] [--group-col G] [--src SRC]   # items into groups, with records
 L highlights-from-records --set S --kind K --field F [--depth N] [--names-field NF]   # a highlight set from record fields
+L descriptions-import TABLE... --src SRC --name-col C [--target-col C] [--text-col C] [--id-col C --id-db NAME]
+L items-repair [--dry-run]      # [[import.repair]] rules applied to the items' names
 python3 <skill>/scripts/search.py --root <project> --id S (--query TEXT [--filter F] | --seed SRC --direction backward|forward) [--items ID...] [--terms SRC]
 python3 <skill>/scripts/pubmed.py --root <project> --id S --query TERM [--items ID...] [--terms SRC]
 python3 <skill>/scripts/resolve_items.py --root <project> [--src SRC] [--thorough] [--targets] [--refresh] [--offline]
@@ -363,8 +365,9 @@ sets on the diagram page and filters items by group on the survey page.
 | `mechanism`, `target-activity` | 測定 | `resolve_items.py --targets [--refresh]` (every measured target, all result pages; `target.main`, `target.classes`, `target.class_names`) |
 | `effect` | 論文 | records from papers |
 
-`lit.assignment_review(P, item)` returns the keys per source and a verdict (agree, broad, differ,
-insufficient). Automatic marks carry `sources` and `main`; the page has switches per source (分類, 説明,
+`lit.assignment_review(P, item)` returns the keys per source, a verdict per source against the class
+(`by_source`) and an overall verdict: the sharpest disagreement any source raises, so a source that agrees
+cannot hide one that does not. A source with no keys stays silent (insufficient). Automatic marks carry `sources` and `main`; the page has switches per source (分類, 説明,
 測定（主）, 測定（他）, 論文). `[vendor].sections` names the description headings and `[vendor].names` adds
 name → keys pairs to the vocabulary used to find targets in the text.
 
@@ -372,6 +375,32 @@ name → keys pairs to the vocabulary used to find targets in the text.
 highlight set with one group per class path cut at that depth. Labels come from the readable names beside
 the field (`--names-field`, default `<field>_names`, so `target.classes` → `target.class_names`); a last name
 shared by two parents gets the parent in brackets, and the short code path stays in `code`.
+
+## A catalogue or a table as the description
+
+When the user holds the vendor's own catalogue (or any table naming what each item acts on), nothing needs
+saving page by page:
+
+```sh
+L descriptions-import TABLE... --src SRC --name-col C --target-col C --text-col C [--id-col C --id-db NAME]
+```
+
+One `description` record per item: `keys` read from the description text, `target`/`target_keys` from the
+table's own class column (kept apart — that column is usually the very classification the description is
+compared against, so mixing them in would always agree), the text, the potency values and `as_written`.
+With `--id-col`/`--id-db` the table's own number goes into the item's ids, so `[links.<name>]` can build a
+direct product URL (`{id.<db>}`, with `{slug}` and `{base_slug}` for the name).
+
+A table may carry a systematic corruption from a bad find-and-replace upstream. Declare the repair instead
+of editing by hand; the original is kept in `as_written`, and `lit.py items-repair [--dry-run]` applies the
+same rules to the items' names (the old name stays as an alias):
+
+```toml
+[[import.repair]]
+pattern = "\\b([A-Za-z]{1,6})(\\d)K(?![a-zA-Z])"
+to = "\\1K\\2"
+note = "K and the digit after it were transposed in the source table"
+```
 
 ## Pages from a site that refuses automated access
 

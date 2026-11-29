@@ -96,20 +96,23 @@ def vocabulary(P):
 
 
 def find_targets(text, names):
-    """Keys whose names occur in the text as whole words (longest names first)."""
-    found, spans = [], []
+    """Keys whose names occur in the text as whole words (longest names first). A word joined by a hyphen
+    or a slash is tried whole and in parts, so "EGFR-kinase", "VEGFR-2" and "Akt/PKB" are all found."""
     words = re.findall(r"[A-Za-z0-9α-ωΑ-Ω][A-Za-z0-9α-ωΑ-Ω\-/]*", text)
-    # try windows of up to 4 words, longest first
-    for size in (4, 3, 2, 1):
-        for i in range(len(words) - size + 1):
-            if any(i < e and i + size > s for s, e in spans):
-                continue
-            k = key(" ".join(words[i:i + size]))
-            if k in names:
-                spans.append((i, i + size))
-                for g in sorted(names[k]):
-                    if g not in found:
-                        found.append(g)
+    split = [w for word in words for w in re.split(r"[-/]", word) if w]
+    found = []
+    for seq in (words, split) if split != words else (words,):
+        spans = []
+        for size in (4, 3, 2, 1):          # windows of up to 4 words, longest first
+            for i in range(len(seq) - size + 1):
+                if any(i < e and i + size > s for s, e in spans):
+                    continue
+                k = key(" ".join(seq[i:i + size]))
+                if k in names:
+                    spans.append((i, i + size))
+                    for g in sorted(names[k]):
+                        if g not in found:
+                            found.append(g)
     return found
 
 
@@ -118,9 +121,19 @@ SALT = re.compile(r"\s+(hydrochloride|dihydrochloride|mesylate|maleate|citrate|m
 
 
 def item_names(P):
-    """normalised name (and name without a salt) -> item id."""
-    by_name = {key(it.get("name")): it["id"] for it in P.items or [] if isinstance(it, dict)}
-    by_name.update({key(SALT.sub("", it.get("name") or "")): it["id"] for it in P.items or [] if isinstance(it, dict)})
+    """normalised name -> item id; the name without its salt too, but an exact name always wins (a list
+    holding both "X" and "X hydrochloride" must not send "X" to the salt), and so does the parent of a
+    `same_as` pair."""
+    items = [it for it in P.items or [] if isinstance(it, dict) and it.get("name")]
+    by_name = {}
+    for it in items:                                   # salt stripped first: exact names overwrite them
+        k = key(SALT.sub("", it["name"]))
+        if k not in by_name or not it.get("same_as"):
+            by_name.setdefault(k, it["id"])
+            if not it.get("same_as"):
+                by_name[k] = it["id"]
+    for it in items:
+        by_name[key(it["name"])] = it["id"]
     return by_name
 
 
@@ -187,6 +200,19 @@ def saved_items(P):
             if f.suffix.lower() in (".html", ".htm", ".txt") and key(f.stem.replace("_", " ")) in by_name}
 
 
+def values_in(text):
+    """Potency values with their units; "IC50 values are 5 and 40 nM" gives two values, "5 - 40 nM" a range."""
+    values = []
+    for m in VALUE_RE.finditer(text or ""):
+        v = {"measure": m.group(1).replace("₅₀", "50"), "value": float(m.group(2)),
+             "unit": m.group(5).replace("μ", "µ").replace("uM", "µM")}
+        if m.group(4) and m.group(3) in ("and", ","):     # two values (often for two targets, in order)
+            values += [v, {**v, "value": float(m.group(4))}]
+        else:
+            values.append({**v, "upper": float(m.group(4))} if m.group(4) else v)
+    return values
+
+
 def read_pages(P, folder, src):
     headings = (P.cfg.get("vendor") or {}).get("sections") or ["Biological Activity", "Description"]
     names = vocabulary(P)
@@ -204,14 +230,7 @@ def read_pages(P, folder, src):
         if iid is None:
             unmatched.append(f.name); continue
         desc = section(text, headings) or text.strip()[:2000]
-        values = []
-        for m in VALUE_RE.finditer(desc):
-            v = {"measure": m.group(1).replace("₅₀", "50"), "value": float(m.group(2)),
-                 "unit": m.group(5).replace("μ", "µ").replace("uM", "µM")}
-            if m.group(4) and m.group(3) in ("and", ","):     # two values (often for two targets, in order)
-                values += [v, {**v, "value": float(m.group(4))}]
-            else:
-                values.append({**v, "upper": float(m.group(4))} if m.group(4) else v)
+        values = values_in(desc)
         recs.append({"id": f"desc-{iid}", "kind": "description", "src": src, "loc": f"{f.name}: {headings[0]}",
                      "extraction": "text", "provenance": "primary", "about": {P.schema["subject"]: iid},
                      "value": {"keys": find_targets(desc, names), "values": values, "text_fp": lit.sha8(lit.norm(desc)),

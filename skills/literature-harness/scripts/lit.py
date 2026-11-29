@@ -280,11 +280,14 @@ class Project:
             url = conf["url"]
             base = re.sub(r"\s+(hydrochloride|dihydrochloride|mesylate|maleate|citrate|malate|succinate|camsylate|"
                           r"trifluoroacetate|acetate)$", "", str(it.get("name") or ""), flags=re.I)
-            vals = {"name": it.get("name") or "", "base": base}
+            vals = {"name": it.get("name") or "", "base": base,
+                    "slug": re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", str(it.get("name") or "").lower())).strip("-"),
+                    "base_slug": re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", base.lower())).strip("-")}
             for db, v in (it.get("ids") or {}).items():
                 vals[f"id.{db}"] = v
             try:
-                filled = re.sub(r"\{([^}]+)\}", lambda m: U.quote(str(vals[m.group(1)])), url)
+                filled = re.sub(r"\{([^}]+)\}", lambda m: str(vals[m.group(1)]) if m.group(1).endswith("slug")
+                                else U.quote(str(vals[m.group(1)])), url)
             except KeyError:
                 continue
             out.append({"name": name, "label": conf.get("label", name), "url": filled})
@@ -1440,12 +1443,123 @@ def cmd_serve(P, a):
     return serve.serve(P.root, out, a.host, a.port)
 
 
+def descriptions_import(P, path, src, name_col, target_col=None, text_col=None, id_col=None, id_db=None):
+    """Description records from a table of the user's own (a vendor's catalogue, a datasheet export): one
+    record per item naming what the table says the item acts on. The target column and the description text
+    are read against the project's vocabulary; repair rules are applied first and the original kept in
+    `as_written`. With id_col, the table's own number is written into the item's ids (for [links.<name>]).
+    Returns (records, items not found, rows repaired)."""
+    from adapters import vendor_pages as VP
+    names = VP.vocabulary(P)
+    by_name = VP.item_names(P)
+    rules = repairs(P)
+    recs, unknown, fixed = [], [], []
+    for n_row, row in enumerate(read_table(path), 1):
+        raw = (row.get(name_col) or "").strip()
+        if not raw:
+            continue
+        name, name_changed = repair(P, raw, rules)
+        iid = next((by_name.get(VP.key(n)) or by_name.get(VP.key(VP.SALT.sub("", n)))
+                    for n in (name, raw) if by_name.get(VP.key(n)) or by_name.get(VP.key(VP.SALT.sub("", n)))), None)
+        if iid is None:
+            unknown.append(name); continue
+        tgt, _ = repair(P, (row.get(target_col) or "").strip(), rules) if target_col else ("", False)
+        text, text_changed = repair(P, (row.get(text_col) or "").strip(), rules) if text_col else ("", False)
+        # the keys come from the description text alone: the table's own target column is the catalogue's
+        # class, the very thing the description is compared against, so mixing them in would always agree
+        value = {"keys": VP.find_targets(text, names), "target": tgt, "target_keys": VP.find_targets(tgt, names),
+                 "text": text, "values": VP.values_in(text),
+                 "as_written": {"target": (row.get(target_col) or "").strip(), "text": (row.get(text_col) or "").strip()}}
+        if name_changed or text_changed:
+            value["repaired"] = True
+            fixed.append(name)
+        rec = {"id": f"desc-{iid}", "kind": "description", "src": src, "loc": f"{Path(path).name} row {n_row}",
+               "extraction": "table", "provenance": "primary", "about": {P.schema["subject"]: iid}, "value": value}
+        recs.append(rec)
+        if id_col and id_db and (row.get(id_col) or "").strip():
+            it = P.item(iid)
+            if it is not None:
+                it.setdefault("ids", {})[id_db] = (row.get(id_col) or "").strip()
+    return recs, unknown, fixed
+
+
+def items_repair(P):
+    """Apply the project's repair rules to the items' names, keeping the original as an alias and in
+    `as_written`. Returns the names changed."""
+    rules, changed = repairs(P), []
+    for it in P.items or []:
+        if not isinstance(it, dict) or not it.get("name"):
+            continue
+        fixed, did = repair(P, it["name"], rules)
+        if did:
+            it.setdefault("aliases", [])
+            if it["name"] not in it["aliases"]:
+                it["aliases"].append(it["name"])
+            it["as_written"] = it["name"]
+            it["name"] = fixed
+            changed.append((it["as_written"], fixed))
+    return changed
+
+
+def cmd_items_repair(P, a):
+    import yaml as Y
+    changed = items_repair(P)
+    if changed and not a.dry_run:
+        (P.root / "pool/items.yaml").write_text(Y.safe_dump(P.items, allow_unicode=True, sort_keys=False, width=110),
+                                                encoding="utf-8")
+    for old_name, new_name in changed:
+        print(f"  {old_name} -> {new_name}")
+    print(f"{len(changed)} names repaired{' (dry run)' if a.dry_run else ''}")
+    return 0
+
+
+def cmd_descriptions_import(P, a):
+    import yaml as Y
+    recs, unknown, fixed = [], [], []
+    for path in a.tables:
+        r, u, f = descriptions_import(P, path, a.src, a.name_col, a.target_col, a.text_col, a.id_col, a.id_db)
+        recs += r; unknown += u; fixed += f
+    seen, out = set(), []
+    for r in recs:                      # a compound listed in two catalogues keeps its first row
+        if r["id"] not in seen:
+            seen.add(r["id"]); out.append(r)
+    (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
+    (P.root / "pool/records/descriptions.yaml").write_text(
+        Y.safe_dump(out, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
+    if a.id_col and a.id_db:
+        (P.root / "pool/items.yaml").write_text(Y.safe_dump(P.items, allow_unicode=True, sort_keys=False, width=110),
+                                                encoding="utf-8")
+    print(f"{len(out)} descriptions; repaired {len(set(fixed))}; not an item: {len(set(unknown))}")
+    if unknown:
+        print("  " + ", ".join(sorted(set(unknown))[:12]))
+    return 0
+
+
 def read_table(path):
     """Rows of a TSV or CSV table with a header line."""
     import csv
     text = Path(path).read_text(encoding="utf-8")
     dialect = "excel-tab" if "\t" in text.splitlines()[0] else "excel"
     return list(csv.DictReader(text.splitlines(), dialect=dialect))
+
+
+def repairs(P):
+    """[[import.repair]] rules: {pattern, to, note}. A table from the user may carry a systematic
+    corruption (a bad find-and-replace upstream); the rule is written down, the original kept."""
+    rules = []
+    for r in ((P.cfg.get("import") or {}).get("repair") or []):
+        if isinstance(r, dict) and r.get("pattern"):
+            rules.append((re.compile(r["pattern"]), r.get("to", ""), r.get("note")))
+    return rules
+
+
+def repair(P, text, rules=None):
+    """The text with the project's repair rules applied; returns (text, True when anything changed)."""
+    rules = repairs(P) if rules is None else rules
+    out = str(text)
+    for pat, to, _ in rules:
+        out = pat.sub(to, out)
+    return out, out != str(text)
 
 
 def group_index(hs):
@@ -1558,17 +1672,20 @@ def assignment_review(P, iid):
             src["論文"] |= set(P.key_members(a.get(role)))
     src = {k: sorted(v - {None}) for k, v in src.items()}
     cls = set(src["分類"])
-    main = set(src["説明"]) or set(src["測定（主）"]) or set(src["論文"])
-    others = sum(1 for k in ("説明", "測定（主）", "論文") if src[k])
-    if not cls or not main or others == 0:
-        verdict = "insufficient"
-    elif not (main & cls):
-        verdict = "differ"
-    elif main - cls:
-        verdict = "broad"
-    else:
-        verdict = "agree"
-    return {"sources": src, "verdict": verdict, "verdict_ja": VERDICT_JA[verdict]}
+
+    def against_class(keys):
+        if not cls or not keys:
+            return "insufficient"
+        if not (keys & cls):
+            return "differ"
+        return "broad" if keys - cls else "agree"
+
+    by_source = {k: against_class(set(src[k])) for k in ("説明", "測定（主）", "論文")}
+    # the overall verdict is the sharpest disagreement any source raises; a source with no keys is silent
+    order = ["differ", "broad", "agree", "insufficient"]
+    verdict = next((v for v in order if v in by_source.values()), "insufficient")
+    return {"sources": src, "verdict": verdict, "verdict_ja": VERDICT_JA[verdict],
+            "by_source": by_source, "by_source_ja": {k: VERDICT_JA[v] for k, v in by_source.items()}}
 
 
 def highlights_from_records(P, set_id, kind, field, depth, title=None, palette=None, names_field=None):
@@ -1657,6 +1774,10 @@ def main(argv=None):
     s = sub.add_parser("highlights-from-records"); s.add_argument("--set", required=True); s.add_argument("--kind", required=True)
     s.add_argument("--field", required=True); s.add_argument("--depth", type=int, default=3); s.add_argument("--title")
     s.add_argument("--names-field", help="readable names beside --field (default: <field>_names, classes → class_names)")
+    s = sub.add_parser("items-repair"); s.add_argument("--dry-run", action="store_true")
+    s = sub.add_parser("descriptions-import"); s.add_argument("tables", nargs="+"); s.add_argument("--src", required=True)
+    s.add_argument("--name-col", required=True); s.add_argument("--target-col"); s.add_argument("--text-col")
+    s.add_argument("--id-col"); s.add_argument("--id-db", help="where the table's own number goes in item ids")
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8766)
     s.add_argument("--no-build", action="store_true")
     a = ap.parse_args(argv)
@@ -1666,7 +1787,8 @@ def main(argv=None):
     return {"check": cmd_check, "status": cmd_status, "show": cmd_show, "fingerprints": cmd_fingerprints,
             "anchor": cmd_anchor, "search-diff": cmd_search_diff, "html": cmd_html, "queue": cmd_queue,
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
-            "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records}[a.cmd](P, a)
+            "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
+            "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair}[a.cmd](P, a)
 
 
 if __name__ == "__main__":

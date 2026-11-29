@@ -40,7 +40,9 @@ svg.dg .marks-group{display:none}.dgsec.focusing svg.dg .marks-all{display:none}
 @media (max-width:900px){.reading{grid-template-columns:1fr}.reading .fig{position:static}}
 svg.dg text{font:12.5px -apple-system,"Hiragino Sans",sans-serif;pointer-events:none}
 aside.detail{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:13.5px;position:sticky;top:90px;max-height:80vh;overflow:auto}
-aside.detail h4{margin:6px 0 4px;font-size:14.5px}aside.detail .rec{border-top:1px solid var(--line);padding:6px 0}
+aside.detail h4{margin:6px 0 4px;font-size:14.5px}
+aside.detail table th{white-space:nowrap;vertical-align:top;text-align:left;padding-right:8px}
+aside.detail table th .chip{margin-left:4px;font-size:11px;padding:0 4px;vertical-align:middle}aside.detail .rec{border-top:1px solid var(--line);padding:6px 0}
 aside.detail img{max-width:100%;border:1px solid var(--line);border-radius:4px}
 .legend-dg span{display:inline-block;margin-right:12px;font-size:12.5px}.legend-dg i{display:inline-block;width:26px;height:0;border-top:3px solid;vertical-align:middle;margin-right:4px}
 """
@@ -72,8 +74,12 @@ function show(dg,id){var d=(DATA[dg]||{})[id];var p=document.getElementById('det
  var h='<h4>'+esc(d.title)+'</h4><p class="note">'+esc(st)+'</p>';
  if(d.note)h+='<p class="note">'+esc(d.note)+'</p>';
  if(d.links&&d.links.length)h+='<p>'+d.links.map(function(l){return '<a class="chip" href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label)+'</a>';}).join(' ')+'</p>';
- if(d.assign){var A=d.assign;h+='<p><b>どこに効くか（言い分ごと）</b> <span class="chip '+({'一致':'ok','ずれ':'bad'}[A.verdict]||'')+'">'+esc(A.verdict)+'</span></p><table>';
-  Object.keys(A.sources).forEach(function(k){h+='<tr><th>'+esc(k)+'</th><td>'+(A.sources[k].length?esc(A.sources[k].join(', ')):'<span class="note">なし</span>')+'</td></tr>';});
+ if(d.vendor){h+='<p><b>売り手の説明</b>（'+esc(d.vendor.target||'')+'）<br>'+esc(d.vendor.text||'')+'</p>';
+  if(d.vendor.repaired)h+='<p class="note">元の表記（文字化けを直した）：'+esc(d.vendor.as_written||'')+'</p>';}
+ if(d.assign){var A=d.assign;function vc(v){return {'一致':'ok','ずれ':'bad','広い':'inf'}[v]||'';}
+  h+='<p><b>どこに効くか（言い分ごと）</b> <span class="chip '+vc(A.verdict)+'">'+esc(A.verdict)+'</span></p><table>';
+  Object.keys(A.sources).forEach(function(k){var j=(A.by_source||{})[k];
+   h+='<tr><th>'+esc(k)+(j?' <span class="chip '+vc(j)+'">'+esc(j)+'</span>':'')+'</th><td>'+(A.sources[k].length?esc(A.sources[k].join(', ')):'<span class="note">なし</span>')+'</td></tr>';});
   h+='</table>';if(A.offmap.length)h+='<p class="note">地図にない標的：'+esc(A.offmap.slice(0,30).join(', '))+(A.offmap.length>30?' ほか '+(A.offmap.length-30)+' 件':'')+'</p>';
   if((d.placed_by||[]).length)h+='<p class="note">この印を置いた言い分：'+esc(d.placed_by.map(function(s){return {'class':'分類','description':'説明','measured':'測定','literature':'論文'}[s]||s;}).join('・'))+'</p>';}
  if(d.mechanisms&&d.mechanisms.length)h+='<p class="note">作用（ChEMBL）：'+esc(d.mechanisms.join('、'))+'</p>';

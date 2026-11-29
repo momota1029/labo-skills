@@ -641,6 +641,49 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(rv["sources"]["説明"], ["KINA", "KINB"])
         self.assertEqual(rv["verdict"], "broad")       # the description names KINB beside the class's KINA
 
+    def test_catalogue_table_gives_descriptions_and_repairs_names(self):
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[[import.repair]]\npattern = "\\\\b([A-Za-z]{1,6})(\\\\d)K(?![a-zA-Z])"\nto = "\\\\1K\\\\2"\n'
+                    'note = "K and the digit after it were transposed"\n'
+                    '[links.shop]\nlabel = "Toy shop"\nurl = "https://shop.example/products/{slug}_{id.cat}"\n')
+        w(self.r / "pool/items.yaml", (self.r / "pool/items.yaml").read_text()
+          + "- {id: it-kin2, name: KIN2K-IN-1, unresolved: toy}\n")
+        tsv = self.r / "cat.tsv"
+        tsv.write_text("No\tName\tTarget\tText\n"
+                       "77\tcompound-q hydrochloride\tKinase A\tSelective KINB inhibitor (IC50 = 4 nM)\n"
+                       "88\tKIN2K-IN-1\tKIN2K\tPotent KIN2K inhibitor\n"
+                       "99\tnot an item\tKinase A\tx\n", encoding="utf-8")
+        P = L.Project(self.r)
+        self.assertEqual([n for _, n in L.items_repair(P)], ["KINK2-IN-1"])
+        recs, unknown, fixed = L.descriptions_import(P, tsv, "src-db", "Name", "Target", "Text", "No", "cat")
+        self.assertEqual(unknown, ["not an item"])
+        by = {r["about"]["intervention"]: r["value"] for r in recs}
+        self.assertEqual(by["it-q"]["keys"], ["KINB"])             # from the text, not the Target column
+        self.assertEqual(by["it-q"]["target_keys"], ["KINA"])      # the catalogue's own class, kept apart
+        self.assertEqual([v["value"] for v in by["it-q"]["values"]], [4.0])
+        self.assertEqual(by["it-kin2"]["text"], "Potent KINK2 inhibitor")
+        self.assertEqual(by["it-kin2"]["as_written"]["text"], "Potent KIN2K inhibitor")
+        self.assertTrue(by["it-kin2"]["repaired"])
+        self.assertEqual((P.item("it-q").get("ids") or {}).get("cat"), "77")
+        self.assertEqual([x["url"] for x in P.links_of_item(P.item("it-q")) if x["name"] == "shop"],
+                         ["https://shop.example/products/compound-q-hydrochloride_77"])
+
+    def test_each_source_is_judged_against_the_class(self):
+        import yaml
+        w(self.r / "pool/records/desc.yaml", yaml.safe_dump([
+            {"id": "desc-it-q", "kind": "description", "src": "src-db", "loc": "row 1", "extraction": "table",
+             "provenance": "primary", "about": {"intervention": "it-q"}, "value": {"keys": ["KINA"]}},
+            {"id": "desc-it-p", "kind": "description", "src": "src-db", "loc": "row 2", "extraction": "table",
+             "provenance": "primary", "about": {"intervention": "it-p"}, "value": {"keys": ["KINA"]}}]))
+        P = L.Project(self.r)
+        q = L.assignment_review(P, "it-q")      # description agrees, measurement agrees
+        self.assertEqual(q["by_source"]["説明"], "agree")
+        self.assertEqual(q["verdict"], "agree")
+        p = L.assignment_review(P, "it-p")      # description agrees but the measurements reach beyond
+        self.assertEqual((p["by_source"]["説明"], p["by_source"]["測定（主）"]), ("agree", "broad"))
+        self.assertEqual(p["verdict"], "broad")  # the sharpest disagreement wins, so it is not hidden
+        self.assertEqual(p["by_source"]["論文"], "insufficient")
+
     def test_pasted_pages_are_saved_and_read(self):
         import serve
         import threading

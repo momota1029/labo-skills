@@ -115,10 +115,16 @@ def element_data(P, did, dg, assets):
             d["links"] = P.links_of_item(it)
             rv = lit.assignment_review(P, el.get("item"))
             on_map = {k for n in nodes.values() for k in lit.keys_of(n)}
-            d["assign"] = {"sources": rv["sources"], "verdict": rv["verdict_ja"],
+            d["assign"] = {"sources": rv["sources"], "verdict": rv["verdict_ja"], "by_source": rv["by_source_ja"],
                            "offmap": sorted({k for ks in rv["sources"].values() for k in ks} - on_map)}
             d["placed_by"] = el.get("sources") or []
             d["mechanisms"] = [m.get("what") for m in it.get("mechanisms") or [] if m.get("what")]
+            dr = next((r for r in P.records.values() if r.get("kind") == "description"
+                       and (r.get("about") or {}).get(P.schema["subject"]) == el.get("item")), None)
+            if dr and isinstance(dr.get("value"), dict):
+                v = dr["value"]
+                d["vendor"] = {"text": v.get("text"), "target": v.get("target"), "loc": dr.get("loc"),
+                               "repaired": bool(v.get("repaired")), "as_written": (v.get("as_written") or {}).get("text")}
         if kind == "edges" and lit.edge_set(el):
             sid_ = lit.edge_set(el)
             _, set_names = lit.set_membership(P)

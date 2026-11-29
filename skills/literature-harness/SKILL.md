@@ -143,7 +143,9 @@ the literature, `pubmed` searches PubMed, `chem_items` resolves compound names a
 mechanisms and measured activities), `pmc` takes an open-access article in (licence read from the article,
 coverage skeleton, figures to the local cache), `vendor_pages` reads pages the user saved by hand from a
 site that refuses automated access (never disguise the client to get past a site's refusal; with `[vendor]`
-set, `vendor.html` under `serve` takes a pasted page or a bookmarklet click per item and files it). The core needs none of them. `lit.py serve` serves the
+set, `vendor.html` under `serve` takes a pasted page or a bookmarklet click per item and files it). When the
+user holds the catalogue itself, `descriptions-import` reads the descriptions straight out of the table, and
+`[[import.repair]]` writes down a systematic corruption in it rather than editing names by hand. The core needs none of them. `lit.py serve` serves the
 pages on this machine and saves the reader's comments to `reviews/comments/`, as writing-harness does;
 read new comment files at the start of each turn.
 
