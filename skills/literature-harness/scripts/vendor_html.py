@@ -144,7 +144,8 @@ def body(P):
         dv = d.get("value") if isinstance(d.get("value"), dict) else {}
         from_page = str(d.get("id", "")).startswith("desc-page-")
         link = next((x for x in P.links_of_item(it) if x["name"] == cf["link"]), None)
-        groups = r["group"] or "、".join(g.get("label", "") for g in P.groups_of_item(it))
+        # the group's own label, not the table's wording (which may carry a corruption the repair fixed)
+        groups = "、".join(g.get("label", "") for g in P.groups_of_item(it)) or (r["group"] or "")
         keys = ", ".join(((desc.get(it["id"]) or {}).get("value") or {}).get("keys") or [])
         cls = " ".join(x for x in ("done" if done else "", "" if r["listed"] else "extra") if x)
         trs.append(f'<tr data-item="{e(it["id"])}" data-name="{e(str(it.get("name")))}" data-url="{e(link["url"]) if link else ""}"'

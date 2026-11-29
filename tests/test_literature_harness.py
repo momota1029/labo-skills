@@ -696,6 +696,40 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(P.records["desc-page-it-s"]["value"]["keys"], ["KINB"])   # not the first block's
         self.assertEqual(L.assignment_review(P, "it-q")["sources"]["説明"], ["KINA"])
 
+    def test_the_description_is_taken_past_the_menu_and_stops_at_the_next_block(self):
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n'
+                    'sections = ["Product Description"]\nstop_sections = ["Product Specifications"]\n')
+        page = ("Home\nProduct Description\n|\nProduct Specifications\n|\nSolubility\n"   # the page's menu
+                "Product Description\ncompound-q inhibits KINB (IC50 = 7 nM).\n"
+                "Product Specifications\nMW 300\nKINA\n")
+        P = L.Project(self.r)
+        res = VP.save_page(P, "it-q", page)
+        rec = L.Project(self.r).records["desc-page-it-q"]
+        self.assertEqual(rec["value"]["text"], "compound-q inhibits KINB (IC50 = 7 nM).")
+        self.assertEqual(rec["value"]["keys"], ["KINB"])      # not KINA, which is past the next heading
+        self.assertTrue(rec["value"]["from_heading"])
+        self.assertIsNone(res["warning"])
+
+    def test_a_generated_class_set_is_not_read_as_target_names(self):
+        w(self.r / "pool/highlights/classes.yaml", "title: classes\ngroups:\n"
+          "- {id: pk, label: Protein Kinase, color: '#333', keys: [KINA, KINB]}\n")
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n')
+        P = L.Project(self.r)
+        names = VP.vocabulary(P)
+        self.assertNotIn(VP.key("Protein Kinase"), names)     # only the default set names targets
+        self.assertIn(VP.key("Kinase A"), names)              # its group label, from hs
+        self.assertEqual(VP.find_targets("a protein kinase inhibitor", names), [])
+
+    def test_an_ion_is_not_read_as_the_gene_of_the_same_letters(self):
+        w(self.r / "pool/highlights/hs.yaml", (self.r / "pool/highlights/hs.yaml").read_text()
+          + "- {id: gc, label: Carbonic anhydrase, color: '#555', keys: [CA2]}\n")
+        P = L.Project(self.r)
+        names = VP.vocabulary(P)
+        self.assertEqual(VP.find_targets("blocks Ca2+ entry", names), [])
+        self.assertEqual(VP.find_targets("inhibits CA2", names), ["CA2"])
+
     def test_a_page_without_a_description_heading_is_flagged(self):
         with (self.r / "harness.toml").open("a") as f:
             f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n')

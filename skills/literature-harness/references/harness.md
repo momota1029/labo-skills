@@ -29,7 +29,8 @@ python3 <skill>/scripts/search.py --root <project> --id S (--query TEXT [--filte
 python3 <skill>/scripts/pubmed.py --root <project> --id S --query TERM [--items ID...] [--terms SRC]
 python3 <skill>/scripts/resolve_items.py --root <project> [--src SRC] [--thorough] [--targets] [--refresh] [--offline]
 python3 <skill>/scripts/pmc.py --root <project> --pmc PMC123 --id src-name [--figures] [--offline]
-python3 <skill>/scripts/vendor_pages.py --root <project> --dir FOLDER --src SRC
+python3 <skill>/scripts/vendor_pages.py --root <project> [--dir FOLDER] [--src SRC]
+python3 <skill>/scripts/vendor_browser.py --root <project> [--items ID...] [--limit N] [--delay S] [--refresh]
 python3 <skill>/scripts/fetch.py --root <project> [--only CLASS...] [--offline] [--markers-only] [--diagrams]
 ```
 
@@ -421,6 +422,19 @@ saved pages and moves to the next item (`POST /api/vendor-page`, guarded by the 
 cache folder so it survives a restart). The page also offers a bookmarklet that posts the page the browser
 is on. `[vendor].map` draws the project's diagram beside the list: the nodes the current item acts on light
 up and the rest fade, so the reader sees where it acts while going through them.
+
+When a plain HTTP client cannot reach the site but a browser can, `vendor_browser.py [--items ID...]
+[--limit N] [--delay 2.0] [--refresh]` opens each item's page with Playwright's WebKit and saves the text
+into `[vendor].dir`. It is a real browser asking for pages the user can open, one at a time with a pause,
+not a disguise: read the site's robots.txt and its terms first and record in the source card what they say,
+and do not use it when either forbids automated reading. It resumes (a page already saved with a
+description heading is left alone) and starts a fresh browser when a long run loses one.
+
+`[vendor].sections` names the description headings and `[vendor].stop_sections` the headings that end it; a
+page often repeats its headings in a menu, so every occurrence is tried and the fullest body wins.
+`[vendor].vocab_sets` says which highlight sets may name a target (the default set alone otherwise): a set
+generated from records has groups like a whole protein family, and reading one as a target name would turn
+a single word into hundreds of keys.
 
 `[vendor].id_pattern` (a regex capturing the vendor's own number, matched against the items' `ids`) decides
 which item each part of a page belongs to, so a search-results page listing several products is split and
