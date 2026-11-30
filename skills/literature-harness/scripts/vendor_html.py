@@ -36,19 +36,29 @@ table.vt tr{cursor:pointer}
 .vmap{border:1px solid #e3e6ea;border-radius:8px;padding:8px;margin:10px 0;overflow:auto;max-height:46vh}
 .vmap svg{max-width:100%;height:auto}
 .vmap .el{opacity:.12;transition:opacity .15s}
-.vmap .el.lit{opacity:1}
+.vmap .el.lit,.vmap .el.grp{opacity:1}
+.vmap .el.lit .shape{stroke-width:3.2}
 .vmap .mk,.vmap .marks-group{display:none}
 .vcur{font-size:.92rem;margin:6px 0}
 .vcur .was{color:#777}
+.vtbar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.vtbar button{font-size:12.5px;border-radius:12px;border:1px solid #d7dce2;background:#fff;padding:2px 10px;cursor:pointer}
+.vtbar button.cur{outline:2px solid #d97706}
+.vtbar button i{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:4px;vertical-align:middle}
+.vtbar button.none{color:#999}
 """
 
 JS = r"""
 (function(){
 var all=[].slice.call(document.querySelectorAll('table.vt tr[data-item]'));
 var extra=document.getElementById('vextra'), rows=all;
-function setRows(){ rows=extra.checked?all:all.filter(function(r){return !r.classList.contains('extra');});
-  all.forEach(function(r){ r.style.display=(extra.checked||!r.classList.contains('extra'))?'':'none'; });
-  document.getElementById('vtotal').textContent=rows.length; }
+var GROUPS=window.LIT_GROUPS||{}, grp='';
+function inGrp(r){ return !grp||(GROUPS[grp]&&GROUPS[grp].items.indexOf(r.dataset.item)>=0); }
+function shown(r){ return (extra.checked||!r.classList.contains('extra'))&&inGrp(r); }
+function setRows(){ rows=all.filter(shown);
+  all.forEach(function(r){ r.style.display=shown(r)?'':'none'; });
+  document.getElementById('vtotal').textContent=rows.length;
+  cnt.textContent=rows.filter(function(r){return r.classList.contains('done');}).length; }
 extra.addEventListener('change',function(){ setRows(); if(cur&&cur.style.display==='none')setCur(next()); });
 var cur=null, token=window.LIT_TOKEN||'';
 var box=document.getElementById('vbox'), msg=document.getElementById('vmsg'), name=document.getElementById('vname');
@@ -69,8 +79,18 @@ function setCur(tr){ if(cur)cur.classList.remove('cur'); cur=tr; if(!tr){name.te
     (keys.length?' <span class="was">／ 効く先：'+esc(keys.join(', '))+'</span>':'');
 }
 function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML;}
+function setGrp(g){ grp=(grp===g?'':g);
+  document.querySelectorAll('.vtbar button').forEach(function(b){b.classList.toggle('cur',b.dataset.g===grp);});
+  if(map){ map.querySelectorAll('.el,.node').forEach(function(e){e.classList.remove('grp');});
+    var ks=(grp&&GROUPS[grp]?GROUPS[grp].keys:[])||[];
+    if(ks.length)map.querySelectorAll('[data-keys]').forEach(function(e){
+      var kk=(e.dataset.keys||'').split(',');
+      if(kk.some(function(k){return ks.indexOf(k)>=0;}))e.classList.add('grp');});}
+  setRows();
+  setCur(rows.filter(function(r){return !r.classList.contains('done');})[0]||rows[0]||null); }
 function next(){ var i=rows.indexOf(cur); for(var k=1;k<=rows.length;k++){var r=rows[(i+k)%rows.length]; if(!r.classList.contains('done'))return r;} return null; }
 all.forEach(function(tr){ tr.addEventListener('click',function(ev){ if(ev.target.tagName==='A')return; setCur(tr); box.focus(); }); });
+document.querySelectorAll('.vtbar button').forEach(function(b){ b.addEventListener('click',function(){ setGrp(b.dataset.g); }); });
 setRows();
 setCur(rows.filter(function(r){return !r.classList.contains('done');})[0]||null);
 if(!token){ msg.className='vmsg warn'; msg.textContent='保存するには、lit.py serve が表示した URL（?t= つき）からこのページを開いてください。'; }
@@ -121,6 +141,38 @@ def order(P):
     return rows, saved
 
 
+def groups_of(P):
+    """The groups of the page's highlight set that hold items: each one's keys, items and colour. The page
+    splits the list and the map by these, so one target can be worked through at a time."""
+    sid, hs = P.highlight_set()
+    out = [{"id": g["id"], "label": g.get("label") or g["id"], "color": g.get("color") or "#888888",
+            "keys": lit.keys_of(g), "items": list(g["items"])}
+           for g in (hs.get("groups") or []) if isinstance(g, dict) and g.get("items")]
+    return sid, out
+
+
+def target_bar(rows, groups):
+    """A button per target group, with how many of the listed items it holds; plus the groups as data."""
+    if not groups:
+        return "", ""
+    here = {r["item"]["id"] for r in rows if r["listed"]}
+    btn = ['<button class="cur" data-g="">すべて</button>']
+    for g in groups:
+        n = len(set(g["items"]) & here)
+        cls = "" if n else ' class="none"'
+        btn.append(f'<button data-g="{e(g["id"])}"{cls}><i style="background:{e(g["color"])}"></i>'
+                   f'{e(g["label"])} <span class="note">{n}</span></button>')
+    bar = ('<p class="note">標的ごとに分ける：押すと、その標的の化合物だけが残り、地図もその標的だけが光る'
+           '（もう一度押すと戻る）。</p>'
+           f'<div class="vtbar" role="group" aria-label="標的を選ぶ">{"".join(btn)}</div>')
+    return bar, "<script>window.LIT_GROUPS=" + json.dumps({g["id"]: g for g in groups}, ensure_ascii=False) + ";</script>"
+
+
+def map_css(sid, groups):
+    """Each target group keeps its own colour on the map, so the targets stay apart by eye."""
+    return "\n".join(f'.vmap .hl-{sid}-{g["id"]} .shape{{fill:{g["color"]}2e;stroke:{g["color"]}}}' for g in groups)
+
+
 def map_html(P):
     """The project's map, drawn once: as the reader moves through the items, the nodes the current item
     acts on light up and the rest fade. Which diagram is [vendor].map, else the first one."""
@@ -156,10 +208,12 @@ def body(P):
                    f'<td class="st">{"製品ページ" if from_page else ("保存済み" if done else "カタログ")}</td>'
                    f'<td class="ks wide">{e(keys)}</td>'
                    f'<td>{f"<a href=\"{e(link["url"])}\" target=\"_blank\" rel=\"noopener\">開く</a>" if link else ""}</td></tr>')
+    sid, groups = groups_of(P)
+    bar, gdata = target_bar(rows, groups)
     label = e(cf["label"])
     src = P.sources.get(next((r.get("src") for r in P.records.values() if r.get("kind") == "classification"), ""), {})
     tbl = e(str(src.get("title") or "一覧")) if src else "一覧"
-    return (f'<style>{CSS}</style><h2>{label} のページを保存する</h2>'
+    return (f'<style>{CSS}\n{map_css(sid, groups)}</style>{gdata}<h2>{label} のページを保存する</h2>'
             f'<p>保存済み <b id="vcount">{len(saved & {r["item"]["id"] for r in rows if r["listed"]})}</b>'
             f' / <b id="vtotal">{listed}</b>。'
             f'並びは{tbl}のとおり（保存したものは後ろへ）。'
@@ -170,7 +224,7 @@ def body(P):
             '<li>下の枠に ⌘V。保存され、次の化合物に進む（「次を開く」がオンなら、次のページも開く）。</li></ol>'
             '<p style="display:none">もっと速く：<a class="bm" id="vbm" href="#">' + label + ' に保存</a> をブックマークバーへドラッグ。'
             + label + ' のページでそれを押すと、そのページが保存される（題名から化合物を当てる）。</p>'
-            + map_html(P) +
+            + bar + map_html(P) +
             '<div class="vq"><div class="vnow"><h3 id="vname"></h3><p class="vcur" id="vnow"></p><div class="row">'
             '<a class="vbtn" id="vopen" target="_blank" rel="noopener" href="#">' + label + ' で開く</a>'
             '<label><input type="checkbox" id="vauto" checked> 貼ったら次を開く</label></div>'

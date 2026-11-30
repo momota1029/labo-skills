@@ -344,15 +344,20 @@ def read_pages(P, folder, src):
         title, text = page_text(f)
         if not title and text.startswith("Title: "):
             title = text.split("\n", 1)[0][7:]
+        own = next((by_name.get(key(c)) for c in (title.split("|")[0], f.stem.replace("_", " "))
+                    if by_name.get(key(c))), None)
         pieces = split_by_id(P, text)
         if not pieces:
-            iid = next((by_name.get(key(c)) for c in (title.split("|")[0], f.stem.replace("_", " "))
-                        if by_name.get(key(c))), None)
-            if iid is None:
+            if own is None:
                 unmatched.append(f.name); continue
-            pieces = [(iid, text)]
+            pieces = [(own, text)]
         for iid, part in pieces:
-            recs.append(one_record(P, iid, part, headings, names, src, f))
+            r = one_record(P, iid, part, headings, names, src, f)
+            # a page lists other products' numbers (related items, a comparison); such a piece carries no
+            # description heading and is not the page's own product, so it is a mention, not a description
+            if not r["value"]["from_heading"] and own is not None and iid != own:
+                continue
+            recs.append(r)
     return recs, unmatched
 
 

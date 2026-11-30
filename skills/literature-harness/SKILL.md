@@ -113,7 +113,9 @@ the drawing then shows how far the reading has come. Lay out boxes by hand for r
 
 Highlight sets (`pool/highlights/<set>.yaml`: groups with a label, a colour and genes or items) colour
 the nodes and the items on every page; the reader switches sets on the page, so a different grouping (a
-vendor's catalogue classes, a pathway, one's own list) needs only another file. `[links.<name>]` url
+vendor's catalogue classes, a pathway, one's own list) needs only another file. Every page also splits by
+one group of the set: the diagram shows that group's marks alone, and the intake page leaves that group's
+items in the list and lights its keys on the map, so one target can be worked through at a time. `[links.<name>]` url
 templates (`{name}`, `{base}`, `{id.<db>}`) give each item links to outside pages; they are links only,
 and nothing from those pages is copied unless its terms allow it.
 

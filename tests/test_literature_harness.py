@@ -795,6 +795,41 @@ class AssignmentTests(unittest.TestCase):
             srv.shutdown()
         self.assertIn("it-u", VP.saved_items(L.Project(self.r)))
 
+    def test_another_products_number_in_a_page_is_not_a_description(self):
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n'
+                    'id_pattern = "Catalog #:?\\\\s*(\\\\d+)"\n')
+        w(self.r / "pool/items.yaml", "- {id: it-p, name: compound-p, ids: {shop: '11'}, unresolved: toy}\n"
+          "- {id: it-s, name: compound-s, ids: {shop: '22'}, unresolved: toy}\n")
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[links.shop]\nlabel = "Toy shop"\nurl = "https://shop.example/{id.shop}"\n')
+        (self.r / "saved").mkdir(exist_ok=True)
+        w(self.r / "saved/compound-p.txt", "Title: compound-p | Toy vendor\n\ncompound-p\nCatalog # 11\n"
+          "Biological Activity\nInhibits KINA (IC50 = 5 nM).\nTechnical Data\n"
+          "Related: compound-s (Catalog # 22), buffer\n")
+        recs = VP.write_records(L.Project(self.r))
+        got = {r["about"]["intervention"]: r["value"]["text"] for r in recs}
+        self.assertIn("it-p", got)                       # the page's own product keeps its description
+        self.assertNotIn("it-s", got)                    # the one only named in a related-products line does not
+
+    def test_the_intake_page_splits_the_list_by_target(self):
+        import json as J
+
+        import vendor_html
+        w(self.r / "pool/highlights/hs.yaml", "title: Toy catalogue\ngroups:\n"
+          "- {id: ga, label: Kinase A, color: '#1f77b4', keys: [KINA], items: [it-q, it-p]}\n"
+          "- {id: gb, label: Kinase B, color: '#2ca02c', keys: [KINB], items: [it-s]}\n"
+          "- {id: gz, label: No item, color: '#888888', keys: [ZZZ]}\n")
+        with (self.r / "harness.toml").open("a") as f:
+            f.write('\n[vendor]\ndir = "saved"\nsrc = "src-db"\nlabel = "Toy vendor"\n')
+        page = vendor_html.body(L.Project(self.r))
+        groups = J.loads(page.split("window.LIT_GROUPS=", 1)[1].split(";</script>", 1)[0])
+        self.assertEqual(sorted(groups), ["ga", "gb"])                # a group with no item gets no button
+        self.assertEqual(groups["ga"]["items"], ["it-q", "it-p"])     # which rows the button leaves standing
+        self.assertEqual(groups["gb"]["keys"], ["KINB"])              # which nodes of the map it lights
+        self.assertIn('<button data-g="ga"', page)
+        self.assertIn(".vmap .hl-hs-ga .shape{fill:#1f77b42e", page)  # each target keeps its own colour
+
     def test_a_family_key_stands_for_its_members(self):
         import yaml
         w(self.r / "pool/vocab.yaml", "target:\n  kin-fam: {keys: [KINA, KINB], aliases: [kinase family]}\n")
