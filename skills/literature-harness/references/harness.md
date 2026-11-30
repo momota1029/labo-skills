@@ -21,6 +21,7 @@ L bib [--out FILE]              # bibliography from the source cards
 L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
 L html [--route R] [--out DIR]  # local pages
 L read [--route R] [--out DIR]  # the reading page of a route: statements in reading order, with the glue
+L read-point [--id PID] [--out DIR]  # the reader of a 言いたいこと: thin main text, then 付録 A–D
 L leak-check --source DIR... [--min-run 12] [--min-chars 30] [--reading-only]  # runs of a source text in our own text
 L impact ID...                  # what cites this record or statement, and whether it was anchored to it as it is now
 L closure ID...                 # what a statement rests on: records, their sources and terms, and its searches
@@ -55,7 +56,8 @@ pool/classes.yaml     target classes and members (atlas)
 pool/markers.yaml     staining or pathway markers (inference chains)
 pool/map.yaml         overview map: nodes, bands, edges with a basis
 pool/vocab.yaml       canonical names and aliases per field
-pool/anchors.yaml     fingerprints each summary or marker was written against
+pool/anchors.yaml     fingerprints each summary, marker, point or route section was written against
+pool/points/*.md      言いたいこと: one line, its sections, and the statements each places
 route/<slug>/route.yaml  sections and items of one question; `lead`/`after` are the glue, `diagram` draws one
 search/<id>.yaml      search ledger, with a local ids file
 coverage/*.yaml       coverage ledger of each paper
@@ -541,3 +543,43 @@ route sections, a record that supersedes it — and whether each was anchored to
 (`最新`, `読み直し`, `指紋なし`). Run it before changing a record or rewording a statement.
 `closure ID...` goes the other way for a statement: its records with source, locator and direction, each
 source's licence, depth and terms, and for a gap statement the searches with their date and screening.
+
+
+## 言いたいこと and its reader
+
+```yaml
+---
+id: pt-…
+kind: point
+sections:
+- {id: s1, title: …, main: [cl-…, cl-…], also: [cl-…]}   # main: at most [reader].max_main_per_section
+against: [cl-…]        # optional: statements that cut against the point
+---
+## 言いたいこと
+one line.
+
+## なぜそう言えるか
+optional glue; states no fact the cited statements do not carry.
+
+## 注
+optional; needed when a cited statement has records against it.
+```
+
+A statement carries `## 要点` — one sentence on what does the work in it. It is a property of the
+statement, so it is written once; a point only chooses which statements are key.
+
+`L read-point` (or `html`) writes `point-<id>.html`: the main text with one cropped figure per key
+statement, then 付録 A (the map and the detailed reading), 付録 B (said against done, typed, ending with
+everything not 一致), 付録 C (how the sources relate) and 付録 D (sources and terms).
+
+### Rows of 付録 B
+
+| type | meaning | where it comes from |
+| --- | --- | --- |
+| 一致 | the sentence and the record name the same thing | the record's readout appears in the statement |
+| 代理 | something else was measured in its place | the readout does not appear in the statement |
+| 選択 | the experiment fixed what the sentence leaves open | every `conditions` entry; the context role |
+| 外 | the sentence does not cover it | no `n`; provenance other than primary; `same_data_as` |
+
+Add rows by hand in a statement's `## 対応` table (`言っていること | 実際にやったこと | 型 | 注`).
+`[schema.role_labels]` gives the roles and condition keys their names in the reader's language.

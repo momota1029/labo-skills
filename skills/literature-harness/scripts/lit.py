@@ -160,6 +160,9 @@ class Project:
             self._card(p, self.sources, ("source",))
         for p in sorted(self.root.glob("pool/claims/*.md")):
             self._card(p, self.claims, ("claim", "gap"))
+        self.points = {}      # 言いたいこと: a point to be made, citing statements rather than records
+        for p in sorted(self.root.glob("pool/points/*.md")):
+            self._card(p, self.points, ("point",))
         self.records, self.record_file = {}, {}
         for p in sorted(self.root.glob("pool/records/*.yaml")):
             try:
@@ -343,6 +346,11 @@ class Project:
             return sha8(json.dumps({k: c.fm.get(k) for k in ("kind", "scope", "supports", "against", "null", "relations",
                                                               "searches")},
                                    sort_keys=True, default=str) + body)
+        if item_id in self.points:
+            c = self.points[item_id]
+            return sha8(json.dumps({k: c.fm.get(k) for k in ("kind", "says", "against", "order", "scope")},
+                                   sort_keys=True, default=str)
+                        + "\0".join(f"{k}\0{norm(v)}" for k, v in c.secs.items()))
         if item_id in self.searches:
             s = dict(self.searches[item_id])
             ids = read_ids(self, s)
@@ -385,6 +393,10 @@ class Project:
                 return [x for x in (rel.get("from"), rel.get("to")) if x and ":" in str(x)] + list(rel.get("ext") or [])
         if item_id in (self.marks or {}):
             return list((self.marks[item_id] or {}).get("claims") or [])
+        if item_id in self.points:
+            pt = self.points[item_id]
+            says = [c for s in point_sections(self, pt) for c in s["main"] + s["also"]]
+            return list(dict.fromkeys(says + list(pt.get("against", []))))
         sec = self.route_section(item_id)
         if sec is not None:            # the glue of a section is written against the statements it places
             return list(sec.get("items") or [])
@@ -1213,6 +1225,166 @@ def check_routes(P, E):
                           f"{len(left)} 件のまとめの文がどの節にも置かれていない: " + ", ".join(sorted(left)[:5])))
 
 
+def against_of(P, cid):
+    """What cuts against a statement: the records it lists as against or null, and the statements of the
+    project that contradict it on the same key."""
+    c = P.claims.get(cid)
+    if c is None:
+        return [], []
+    sub = P.schema["subject"]
+
+    def items_of(cl):
+        v = (cl.get("scope") or {}).get(sub)
+        return set(v if isinstance(v, list) else ([v] if v else []))
+
+    def dirs_of(i):
+        return {P.records[r].get("direction") for r in (P.deps(i) or []) if r in P.records}
+    recs = [r for r in list(c.get("against", [])) + list(c.get("null", [])) if r in P.records]
+    mine, want = items_of(c), {"up", "down"} - dirs_of(cid)
+    others = [o for o, v in P.claims.items()
+              if o != cid and v.kind == "claim" and mine & items_of(v) and want & dirs_of(o)]
+    return recs, others
+
+
+ROW_JA = {"match": "一致", "proxy": "代理", "choice": "選択", "outside": "外"}
+
+
+def reader_cfg(P, key, default):
+    return (P.cfg.get("reader") or {}).get(key, default)
+
+
+def says_text(P, cid):
+    c = P.claims.get(cid)
+    return "" if c is None else "\n".join(str(v) for k, v in c.secs.items() if k in ("文", "Statement", "要点", "Point"))
+
+
+def correspondence(P, cid):
+    """Row by row, what a statement says against what the record actually did. A row is 一致 (the same
+    thing), 代理 (a stand-in was measured), 選択 (the experimenters fixed something the sentence leaves
+    open) or 外 (the sentence does not cover it). Derived from the roles, the conditions and the
+    provenance the records already carry; a claim may add rows by hand in a `## 対応` table."""
+    c = P.claims.get(cid)
+    if c is None:
+        return []
+    said = says_text(P, cid)
+    sub, ctx = P.schema["subject"], P.schema.get("context")
+    rows = []
+    for rid in list(c.get("supports", [])) + list(c.get("against", [])) + list(c.get("null", [])):
+        r = P.records.get(rid)
+        if r is None:
+            continue
+        ab = r.get("about") or {}
+
+        def row(says, did, kind, note=""):
+            rows.append({"record": rid, "src": r.get("src"), "says": says, "did": did,
+                         "kind": kind, "note": note})
+        for role in ("readout", P.schema["key"][-1] if P.schema.get("key") else "readout"):
+            v = ab.get(role)
+            if v:
+                head = re.split(r"[ \u3000（(・]", str(v))[0]
+                same = str(v) in said or (len(head) >= 3 and head in said)
+                row(role, str(v), "match" if same else "proxy",
+                    "" if same else "文はこの言葉で言っていない")
+                break
+        if ctx and ab.get(ctx):
+            allowed = (c.get("scope") or {}).get(ctx)
+            allowed = allowed if isinstance(allowed, list) else ([allowed] if allowed else [])
+            row(ctx, str(ab[ctx]), "choice" if len(allowed) != 1 else "match",
+                "系はこの一つに決めてある" if len(allowed) != 1 else "")
+        for k, v in (r.get("conditions") or {}).items():
+            row(k, str(v), "choice")
+        if not r.get("n"):
+            row("繰り返し", "記載なし", "outside")
+        if r.get("provenance") not in (None, "primary"):
+            row("出どころ", str(r.get("provenance")), "outside", "測り直しではない")
+        if r.get("same_data_as"):
+            row("同じデータ", str(r["same_data_as"]), "outside", "別の論文が同じ実験を載せている")
+    for line in (c.secs.get("対応") or "").splitlines():
+        cells = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[0] not in ("言っていること", "---", ""):
+            kind = next((k for k, j in ROW_JA.items() if j == cells[2]), cells[2])
+            rows.append({"record": None, "src": None, "says": cells[0], "did": cells[1],
+                         "kind": kind, "note": cells[3] if len(cells) > 3 else ""})
+    return rows
+
+
+def outside_rows(P, cids):
+    """Everything a reading does not say outright: every row that is not 一致."""
+    out = []
+    for cid in cids:
+        for r in correspondence(P, cid):
+            if r["kind"] != "match":
+                out.append({**r, "claim": cid})
+    return out
+
+
+def point_sections(P, pt):
+    """A point reads in sections: at most a few key statements each (main), the rest only in the
+    appendix (also). A flat `says` is one section of key statements."""
+    secs = pt.get("sections")
+    if secs:
+        return [{"id": s.get("id") or f"s{i}", "title": s.get("title") or "",
+                 "main": list(s.get("main") or []), "also": list(s.get("also") or [])}
+                for i, s in enumerate(secs, 1) if isinstance(s, dict)]
+    return [{"id": "s1", "title": "", "main": list(pt.get("says") or []), "also": []}]
+
+
+def point_claims(P, pid):
+    """Every statement a point uses, key ones first, in reading order."""
+    out = []
+    for s in point_sections(P, P.points[pid]):
+        out += [c for c in s["main"] + s["also"] if c not in out]
+    return out
+
+
+def check_points(P, E):
+    """言いたいこと: a point cites the statements that make it, keeps the main text thin, states no fact
+    they do not carry, and does not hide what cuts against it."""
+    cap = int(reader_cfg(P, "max_main_per_section", 2))
+    for pid, pt in P.points.items():
+        secs = point_sections(P, pt)
+        seen = {}
+        for s in secs:
+            if len(s["main"]) > cap:
+                E.append(("WARN", "POINT-MAIN-MAX", pid,
+                          f"{s['id']}: 本文に出す文が {len(s['main'])} 件（{cap} 件まで。残りは also へ）"))
+            if not s["main"] and s["also"]:
+                E.append(("WARN", "POINT-MAIN-MAX", pid, f"{s['id']}: 本文に出す文がない"))
+            for c in s["main"] + s["also"]:
+                if c in seen:
+                    E.append(("WARN", "POINT-TWICE", pid, f"{c} が {seen[c]} と {s['id']} に重ねて置かれている"))
+                seen[c] = s["id"]
+            for c in s["main"]:
+                if c in P.claims and not (P.claims[c].secs.get("要点") or P.claims[c].secs.get("Point")):
+                    E.append(("WARN", "CLAIM-POINT", c, f"本文に出す文には要点がいる（{pid}/{s['id']}）"))
+        says = point_claims(P, pid)
+        if not says:
+            E.append(("ERR", "POINT-CITES", pid, "言いたいことは、それを支えるまとめの文を引く（says）"))
+        for cid in says + list(pt.get("against", [])):
+            if cid not in P.claims:
+                E.append(("ERR", "POINT-CITES", pid, f"{cid} はまとめの文ではない"))
+        if "言いたいこと" not in pt.secs and "Point" not in pt.secs:
+            E.append(("ERR", "POINT-TEXT", pid, "no ## 言いたいこと section"))
+        text = "\n".join(str(v) for v in pt.secs.values())
+        behind = facts_behind(P, [c for c in says if c in P.claims])
+        new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(text) if m.group(1) not in behind})
+        if new:
+            E.append(("WARN", "POINT-NEW-FACT", pid,
+                      "言いたいことに、引いた文にない数値がある: " + "、".join(new[:5])))
+        hidden = []
+        for cid in says:
+            if cid not in P.claims:
+                continue
+            recs, _ = against_of(P, cid)
+            if (recs or classify(P, P.claims[cid].fm) == "conflict") and cid not in (pt.get("against") or []) \
+                    and "注" not in pt.secs and "Note" not in pt.secs:
+                hidden.append(cid)
+        if hidden:
+            E.append(("WARN", "POINT-AGAINST", pid,
+                      "逆の記録がある文を引いているのに、逆の側に触れていない: " + "、".join(hidden[:5])))
+        anchored(P, pid, [c for c in says + list(pt.get("against", [])) if c in P.claims], E)
+
+
 def check(P):
     E = list(P.errors)
     check_sources(P, E)
@@ -1228,6 +1400,7 @@ def check(P):
     check_diagrams(P, E)
     check_highlights(P, E)
     check_routes(P, E)
+    check_points(P, E)
     for c in conflicts(P):
         if c["kind"] == "direction":
             E.append(("WARN", "CONFLICT", "/".join(str(x) for x in c["key"]),
@@ -2006,6 +2179,26 @@ def cmd_read(P, a):
     return 0
 
 
+def cmd_read_point(P, a):
+    import reader_html
+    out = Path(a.out).resolve() if a.out else P.path("out", "out")
+    ids = [a.id] if a.id else list(P.points)
+    if not ids:
+        print("pool/points/<id>.md がない（kind: point、## 言いたいこと、sections）"); return 1
+    out.mkdir(parents=True, exist_ok=True)
+    for pid in ids:
+        if pid not in P.points:
+            print(f"{pid}: 言いたいことではない"); return 1
+    import atlas_html
+    title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
+    for pid in ids:
+        f = out / f"point-{pid}.html"
+        f.write_text(atlas_html.page((P.points[pid].secs.get("言いたいこと") or pid)[:40],
+                                     reader_html.body(P, pid), title), encoding="utf-8")
+        print(f)
+    return 0
+
+
 def cmd_html(P, a):
     import atlas_html
     out = Path(a.out).resolve() if a.out else P.path("out", "out")
@@ -2043,6 +2236,7 @@ def main(argv=None):
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8766)
     s.add_argument("--no-build", action="store_true")
     s = sub.add_parser("read"); s.add_argument("--route"); s.add_argument("--out")
+    s = sub.add_parser("read-point"); s.add_argument("--id"); s.add_argument("--out")
     s = sub.add_parser("leak-check"); s.add_argument("--source", nargs="*")
     s.add_argument("--min-run", type=int, default=12); s.add_argument("--min-chars", type=int, default=30)
     s.add_argument("--limit", type=int, default=40); s.add_argument("--reading-only", action="store_true")
@@ -2057,7 +2251,7 @@ def main(argv=None):
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
-            "read": cmd_read, "leak-check": cmd_leak_check, "impact": cmd_impact,
+            "read": cmd_read, "read-point": cmd_read_point, "leak-check": cmd_leak_check, "impact": cmd_impact,
             "closure": cmd_closure}[a.cmd](P, a)
 
 

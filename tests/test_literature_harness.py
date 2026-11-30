@@ -1352,5 +1352,121 @@ class RouteReadTests(unittest.TestCase):
         self.assertEqual(d["sources"]["src-paper-a"]["depth"], "records")
 
 
+class PointTests(unittest.TestCase):
+    """言いたいこと: a point cites the statements that make it, carries no fact they do not, does not hide
+    what cuts against it, and becomes a reading of its own — one step per statement, figure first."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def point(self, body):
+        w(self.r / "pool/points/pt-a.md", body)
+
+    def test_a_point_cites_statements_and_states_nothing_they_do_not(self):
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は基質のリン酸化を落とす。\n")
+        got = [c[1] for c in codes(self.r)]
+        self.assertNotIn("POINT-NEW-FACT", got)
+        self.assertIn(("WARN", "NO-ANCHOR", "pt-a"), codes(self.r))
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は 50 µM で基質のリン酸化を落とす。\n")
+        self.assertIn(("WARN", "POINT-NEW-FACT", "pt-a"), codes(self.r))
+
+    def test_a_point_without_statements_or_text_is_an_error(self):
+        self.point("---\nid: pt-a\nkind: point\n---\n\n## なぜそう言えるか\nなんとなく。\n")
+        got = [(c[0], c[1]) for c in codes(self.r)]
+        self.assertIn(("ERR", "POINT-CITES"), got)
+        self.assertIn(("ERR", "POINT-TEXT"), got)
+
+    def test_a_point_may_not_hide_what_cuts_against_the_statement(self):
+        def add(rs):
+            rs.append(record("b-2", "src-paper-b", direction="up", conditions={"time": "24 h"}))
+        edit_records(self.r, add)
+        cov = self.r / "coverage/paper-b.yaml"
+        cov.write_text(cov.read_text() + "'Fig. 1B': {records: [b-2], fp: eeee5555}\n")
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text().replace("supports: [a-1, b-1]", "supports: [a-1, b-1]\nagainst: [b-2]"))
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は基質のリン酸化を落とす。\n")
+        self.assertIn(("WARN", "POINT-AGAINST", "pt-a"), codes(self.r))
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は基質のリン酸化を落とす。\n\n## 注\n逆向きの記録が一件ある。\n")
+        self.assertNotIn("POINT-AGAINST", [c[1] for c in codes(self.r)])
+        P = L.Project(self.r)
+        recs, _ = L.against_of(P, "cl-down")
+        self.assertEqual(recs, ["b-2"])
+
+    def test_the_main_text_is_thin_and_every_key_statement_has_a_point(self):
+        self.point("---\nid: pt-a\nkind: point\nsections:\n"
+                   "- {id: s1, title: ひとつ, main: [cl-down, cl-down2, cl-down3]}\n---\n\n"
+                   "## 言いたいこと\ncompound-q は基質のリン酸化を落とす。\n")
+        for n in ("2", "3"):
+            src = (self.r / "pool/claims/cl-down.md").read_text()
+            w(self.r / f"pool/claims/cl-down{n}.md", src.replace("id: cl-down", f"id: cl-down{n}"))
+        got = [(c[0], c[1]) for c in codes(self.r)]
+        self.assertIn(("WARN", "POINT-MAIN-MAX"), got)      # three key statements in one section
+        self.assertIn(("WARN", "CLAIM-POINT"), got)         # and none of them carries a point
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        msgs = [c[2] for c in codes(self.r) if c[1] == "CLAIM-POINT"]
+        self.assertNotIn("cl-down", msgs)
+
+    def test_what_a_statement_says_against_what_was_done(self):
+        P = L.Project(self.r)
+        rows = L.correspondence(P, "cl-down")
+        kinds = {(r["says"], r["kind"]) for r in rows}
+        self.assertIn(("readout", "proxy"), kinds)          # the sentence does not use that word
+        self.assertIn(("繰り返し", "outside"), kinds)        # no n recorded
+        self.assertIn(("system", "choice"), kinds)          # the scope allows two, the record fixed one
+        self.assertTrue(all(r["kind"] != "match" for r in L.outside_rows(P, ["cl-down"])))
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 対応\n| 言っていること | 実際にやったこと | 型 | 注 |\n"
+                     "| 下げる | 30% の低下 | 選択 | 有意差は示されている |\n")
+        rows = L.correspondence(L.Project(self.r), "cl-down")
+        self.assertIn(("下げる", "choice"), {(r["says"], r["kind"]) for r in rows})
+
+    def test_the_appendices_carry_the_map_the_table_and_the_sources(self):
+        import reader_html
+        self.point("---\nid: pt-a\nkind: point\nsections:\n- {id: s1, title: ひとつ, main: [cl-down]}\n---\n\n"
+                   "## 言いたいこと\ncompound-q は基質のリン酸化を落とす。\n")
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        html = reader_html.body(L.Project(self.r), "pt-a")
+        self.assertIn("要点：細胞株が二つ", html)
+        self.assertIn("付録 A", html)
+        self.assertIn("付録 B", html)
+        self.assertIn("言い切れていないこと", html)
+        self.assertIn("付録 C", html)
+        self.assertIn("付録 D", html)
+        self.assertIn("src-paper-a", html)                   # the sources of the records it leans on
+        self.assertIn('viewBox', html)                       # the statement's own figure, cropped
+        self.assertLess(html.index("要点："), html.index("付録 A"))
+
+    def test_the_point_becomes_a_reading_whose_steps_are_figures(self):
+        import walk_html
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は基質のリン酸化を落とす。\n")
+        P = L.Project(self.r)
+        data = walk_html.walk_data(P)
+        self.assertEqual(data["cl-down"]["diagram"], "dg-toy")
+        self.assertIn("e-a-s", data["cl-down"]["refs"])          # the arrow that cites the statement
+        self.assertIn("KINA", data["cl-down"]["refs"])           # the box its target sits on
+        self.assertIn("compound-q", data["cl-down"]["item"])
+        html = walk_html.body(P, "pt-a")
+        self.assertIn("言いたいこと", walk_html.body(P, "pt-a").split("<style>")[0] + "言いたいこと")
+        self.assertIn("compound-q は基質のリン酸化を落とす。", html)
+        self.assertIn('data-id="cl-down"', html)
+        self.assertNotIn('data-id="cl-nothing"', html)
+        self.assertIn('data-order="route"', html)                # the point's own order, not the map's
+        pages = walk_html.build(P, self.r / "out")
+        self.assertEqual(sorted(p.name for p in pages), ["point-pt-a.html", "walk.html"])
+
+
 if __name__ == "__main__":
     unittest.main()

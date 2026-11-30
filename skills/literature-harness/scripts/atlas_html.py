@@ -350,7 +350,9 @@ def build(P, out, route=None):
     import survey_html
     pages = []
     global NAV
-    EXTRA_NAV[:] = ([(f"read-{n}.html", "読み物" if len(P.routes) == 1 else f"読み物：{n}") for n in P.routes]) + \
+    EXTRA_NAV[:] = ([(f"point-{p}.html", (P.points[p].secs.get("言いたいこと") or p)[:14] + "…") for p in P.points]) + \
+        ([("walk.html", "通読を組む")] if P.diagrams and P.claims else []) + \
+        ([(f"read-{n}.html", "読み物" if len(P.routes) == 1 else f"読み物：{n}") for n in P.routes]) + \
         ([("diagrams.html", "図")] if P.diagrams else []) + \
         ([("vendor.html", "保存")] if (P.cfg.get("vendor") or {}).get("dir") else [])
     dg_stale = out / "diagrams.html"
@@ -380,6 +382,9 @@ def build(P, out, route=None):
     if P.routes:
         import read_html
         pages += read_html.build(P, out)
+    if P.diagrams and P.claims:
+        import walk_html
+        pages += walk_html.build(P, out)
     # records
     rows = []
     for rid, r in sorted(P.records.items(), key=lambda kv: (P.record_file[kv[0]].name, kv[0])):

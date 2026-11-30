@@ -135,6 +135,40 @@ are not on the map. A record names what its source named: declare families of ke
 member (`KEY-NARROW`). Keep all data; filtering is the reader's: highlight sets can be built from any record
 field (`highlights-from-records`, for example protein classes at a chosen depth).
 
+## What you want to say, and the reading it makes
+
+A survey is not a pile of statements: it is **one thing a person wants to say**, and the statements are
+what makes that case. `pool/points/<id>.md` (`kind: point`) holds that one line, the sections it runs in,
+and the statements each section places — at most `[reader].max_main_per_section` (default 2) as **key
+statements** in the main text, the rest only in the appendix. A statement carries its own **`## 要点`**:
+one sentence saying what does the work in it (which record, which condition), written once and the same
+wherever it appears; which of them are key is the point's choice, not the statement's. The checks keep
+the point honest: it cites statements (`POINT-CITES`), states no number they do not carry
+(`POINT-NEW-FACT`), keeps the main text thin (`POINT-MAIN-MAX`), does not place a statement twice
+(`POINT-TWICE`), gives every key statement a 要点 (`CLAIM-POINT`) and does not hide what cuts against it
+(`POINT-AGAINST`, with the opposing records and the statements that disagree always drawn beside it).
+
+The reader of a point is laid out as a method paper is read, and the order — the one thing a paper gives
+for free — comes from the point, so the same cards make a different reading for every point:
+
+- **main text**: per section, the key statements, each with **its own figure cropped to that one
+  statement** (the nodes its targets sit on, the marks of its items, the arrows that cite it), then the
+  statement and its 要点.
+- **付録 A**: the whole map, then every statement of every section with the records behind it.
+- **付録 B**: what the statements say against **what was actually done**, row by row and typed —
+  一致 (the same thing), 代理 (a stand-in was measured), 選択 (the experiment fixed what the sentence
+  leaves open), 外 (the sentence does not cover it) — grouped by source (B.k) and record (B.k.j), and
+  ending with **everything the reading does not say outright**: every row that is not 一致. Rows are
+  derived from the roles, conditions, `n` and provenance the records already carry; a statement may add
+  rows by hand in a `## 対応` table.
+- **付録 C**: the sources themselves as a figure — the same data reported twice (`same_data_as`), stated
+  relations between works, records that contradict each other, and sources that merely look at the same
+  thing. A survey's weight depends on this and the pathway map says nothing about it.
+- **付録 D**: the sources, their licences, how deeply they were read and where their terms were checked.
+
+`walk.html` is the workbench for finding a point: pick a target, a compound, a direction, a system or a
+mark, reorder, and when a combination reads well, turn it into a point card.
+
 ## The reading route and keeping the text our own
 
 A project's statements become a text a person reads through `route/<slug>/route.yaml`: sections that place
