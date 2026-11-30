@@ -160,7 +160,8 @@ def body(P):
     src = P.sources.get(next((r.get("src") for r in P.records.values() if r.get("kind") == "classification"), ""), {})
     tbl = e(str(src.get("title") or "一覧")) if src else "一覧"
     return (f'<style>{CSS}</style><h2>{label} のページを保存する</h2>'
-            f'<p>保存済み <b id="vcount">{len(saved)}</b> / <b id="vtotal">{listed}</b>。'
+            f'<p>保存済み <b id="vcount">{len(saved & {r["item"]["id"] for r in rows if r["listed"]})}</b>'
+            f' / <b id="vtotal">{listed}</b>。'
             f'並びは{tbl}のとおり（保存したものは後ろへ）。'
             f'ページの文はこの Mac の <code>{e(str(cf["dir"]))}</code> にだけ置く。</p>'
             f'<p><label><input type="checkbox" id="vextra"> 一覧にない {len(rows) - listed} 件も出す</label></p>' 

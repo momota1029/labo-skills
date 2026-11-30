@@ -74,7 +74,7 @@ function show(dg,id){var d=(DATA[dg]||{})[id];var p=document.getElementById('det
  var h='<h4>'+esc(d.title)+'</h4><p class="note">'+esc(st)+'</p>';
  if(d.note)h+='<p class="note">'+esc(d.note)+'</p>';
  if(d.links&&d.links.length)h+='<p>'+d.links.map(function(l){return '<a class="chip" href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label)+'</a>';}).join(' ')+'</p>';
- if(d.vendor){h+='<p><b>売り手の説明</b>（'+esc(d.vendor.target||'')+'）<br>'+esc(d.vendor.text||'')+'</p>';
+ if(d.vendor){h+='<p><b>売り手の説明</b>'+(d.vendor.target?'（'+esc(d.vendor.target)+'）':'')+'<br>'+esc(d.vendor.text||'')+'</p>';
   if(d.vendor.repaired)h+='<p class="note">元の表記（文字化けを直した）：'+esc(d.vendor.as_written||'')+'</p>';}
  if(d.assign){var A=d.assign;function vc(v){return {'一致':'ok','ずれ':'bad','広い':'inf'}[v]||'';}
   h+='<p><b>どこに効くか（言い分ごと）</b> <span class="chip '+vc(A.verdict)+'">'+esc(A.verdict)+'</span></p><table>';

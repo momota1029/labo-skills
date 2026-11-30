@@ -279,11 +279,25 @@ def save_page(P, item_id, text, title="", url=""):
 PAGES_FILE = "pool/records/descriptions-pages.yaml"
 
 
+def dedupe(P, recs):
+    """One record per item. A product page may name other products' numbers (related items, a comparison),
+    so the same item can be read from two files; the file saved for that item itself wins."""
+    best = {}
+    for r in recs:
+        iid = (r.get("about") or {}).get(P.schema["subject"])
+        own = key(Path((r.get("value") or {}).get("file") or "").stem) == key((P.item(iid) or {}).get("name") or "")
+        cur = best.get(r["id"])
+        if cur is None or (own and not cur[0]):
+            best[r["id"]] = (own, r)
+    return [r for _, r in best.values()]
+
+
 def write_records(P):
     """Records from the saved pages, in their own file: a page record supersedes the catalogue line for the
     same item, so the table stays on record and the page is what counts."""
     cf = config(P)
     recs, _ = read_pages(P, cf["dir"], cf["src"])
+    recs = dedupe(P, recs)
     (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
     (P.root / PAGES_FILE).write_text(
         yaml.safe_dump(recs, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
@@ -365,10 +379,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     P = lit.Project(a.root)
     cf = config(P)
-    recs, unmatched = read_pages(P, a.dir or cf["dir"], a.src or cf["src"])
-    (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
-    (P.root / PAGES_FILE).write_text(yaml.safe_dump(recs, allow_unicode=True, sort_keys=False, width=110),
-                                     encoding="utf-8")
+    _, unmatched = read_pages(P, a.dir or cf["dir"], a.src or cf["src"])
+    recs = write_records(P)
     print(f"{len(recs)} descriptions from saved pages -> {PAGES_FILE}; "
           f"files not matched to an item: {unmatched or '-'}")
     return 0
