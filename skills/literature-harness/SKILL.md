@@ -135,6 +135,20 @@ are not on the map. A record names what its source named: declare families of ke
 member (`KEY-NARROW`). Keep all data; filtering is the reader's: highlight sets can be built from any record
 field (`highlights-from-records`, for example protein classes at a chosen depth).
 
+## The reading route and keeping the text our own
+
+A project's statements become a text a person reads through `route/<slug>/route.yaml`: sections that place
+statements in reading order with **glue** between them. Glue carries the reader from one statement to the
+next and states no new fact — it names statements by id, and `check` flags a number in it that no cited
+statement carries, glue that cites nothing, a statement placed twice and (with `cover: claims`) statements
+placed nowhere. A section is anchored to what it places, so rewording a statement marks its glue STALE.
+`read` writes that page, with each statement's class, scope and records folded underneath and the
+section's diagram in place. `leak-check` compares everything we would show a reader against the source
+texts and reports long verbatim runs, separating statements and glue (which must be our own words) from
+records, where a quotation is often held on purpose. `impact` lists what cites a record or a statement and
+whether it was anchored to it as it is now; `closure` lists what a statement rests on, with each source's
+licence, depth and terms. See [the harness reference](references/harness.md#the-reading-route).
+
 ## Pages and adapters
 
 `lit.py html` writes the diagram page when diagrams exist, the survey page (items and marks with a switch for marked items, the item × measure

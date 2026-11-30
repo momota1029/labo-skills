@@ -241,7 +241,8 @@ class CheckTests(unittest.TestCase):
     def test_html_pages(self):
         P = L.Project(self.r)
         pages = atlas_html.build(P, self.r / "out")
-        self.assertEqual([p.name for p in pages], ["index.html", "survey.html", "records.html", "sources.html", "checks.html"])
+        self.assertEqual([p.name for p in pages],
+                         ["index.html", "survey.html", "read-atlas.html", "records.html", "sources.html", "checks.html"])
         idx = (self.r / "out/index.html").read_text()
         self.assertIn('id="cls-cls-a"', idx)
         self.assertIn("推論", idx)
@@ -1269,6 +1270,86 @@ class ResolveTests(unittest.TestCase):
             f = F.Fetcher(Path(t) / "c", delay=0, opener=opener)
             items = CI.resolve_items(f, [{"id": "a", "name": "TZ 5"}])
         self.assertTrue(items[0]["unresolved"].startswith("lookup failed"))
+
+
+class RouteReadTests(unittest.TestCase):
+    """The reading route: glue that states no new fact, a page in reading order, the leak check against
+    the source text, and the two questions 'what cites this' and 'what does this rest on'."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def route(self, body):
+        w(self.r / "route/read/route.yaml", body)
+
+    def test_glue_may_not_bring_a_number_the_statements_do_not_have(self):
+        self.route("title: Toy\nsections:\n- id: s1\n  items: [cl-down]\n"
+                   "  lead: 50 µM で止まる、と書いてしまう。\n")
+        self.assertIn(("WARN", "GLUE-NEW-FACT", "read/s1"), codes(self.r))
+        self.route("title: Toy\nsections:\n- id: s1\n  items: [cl-down]\n"
+                   "  lead: ここからは compound-q の話。[[cl-down]] を読む。\n")
+        self.assertNotIn("GLUE-NEW-FACT", [c[1] for c in codes(self.r)])
+
+    def test_a_statement_placed_twice_and_glue_without_a_statement_are_flagged(self):
+        self.route("title: Toy\nsections:\n- {id: s1, items: [cl-down]}\n"
+                   "- {id: s2, items: [cl-down]}\n- {id: s3, lead: つなぎだけ置いた。}\n")
+        got = [c[1] for c in codes(self.r)]
+        self.assertIn("ROUTE-TWICE", got)
+        self.assertIn("GLUE-ALONE", got)
+
+    def test_the_glue_goes_stale_when_a_statement_it_was_written_against_changes(self):
+        self.route("title: Toy\nsections:\n- {id: s1, items: [cl-down], lead: ここから読む。}\n")
+        self.assertIn(("WARN", "NO-ANCHOR", "read/s1"), codes(self.r))
+        P = L.Project(self.r)
+        with contextlib.redirect_stdout(io.StringIO()):
+            L.cmd_anchor(P, type("A", (), {"ids": ["read/s1"]})())
+        self.assertNotIn("NO-ANCHOR", [c[1] for c in codes(self.r)])
+        f = self.r / "pool/claims/cl-down.md"       # the glue was written against this wording
+        f.write_text(f.read_text().replace("下げる。", "下げる（細胞株 y では弱い）。"))
+        self.assertIn(("WARN", "STALE", "read/s1"), codes(self.r))
+
+    def test_the_reading_page_puts_the_statements_in_the_route_order(self):
+        import read_html
+        self.route("title: 読み物\nintro: この文章は試し。\nsections:\n- id: s1\n  title: はじめ\n"
+                   "  items: [cl-down]\n  lead: ここから [[cl-down]] を読む。\n  after: ここまで。\n")
+        out = self.r / "out"
+        out.mkdir(exist_ok=True)
+        pages = read_html.build(L.Project(self.r), out)
+        page = next(p for p in pages if p.name == "read-read.html")
+        html = page.read_text()
+        self.assertIn("ここから", html)                       # the glue
+        self.assertIn("SUBA のリン酸化を下げる", html)         # the statement itself
+        self.assertIn('href="#cl-down"', html)                 # [[id]] became a link
+        self.assertIn("支える記録 2 件", html)                 # the records are there, folded
+        self.assertLess(html.index("ここから"), html.index("SUBA のリン酸化を下げる"))
+
+    def test_a_run_of_the_source_text_in_our_own_words_is_found(self):
+        src = self.r / "orig"
+        w(src / "page.txt", "Compound Q is a potent and selective inhibitor of kinase A in cultured cells, "
+                            "with an IC50 of ten nanomolar in the enzyme assay.\n")
+        w(self.r / "pool/claims/cl-quote.md", "---\nid: cl-quote\nkind: claim\nsupports: [a-1]\n---\n\n## 文\n"
+          "Compound Q is a potent and selective inhibitor of kinase A in cultured cells, with an IC50 of ten "
+          "nanomolar in the enzyme assay.\n")
+        rows = L.leak_runs(L.Project(self.r), [src])
+        hit = [r for r in rows if r["id"] == "cl-quote"]
+        self.assertTrue(hit and hit[0]["len"] >= 12)
+        self.assertNotIn("cl-down", [r["id"] for r in rows])   # our own words, no run
+
+    def test_impact_lists_what_cites_a_record_and_closure_what_a_statement_rests_on(self):
+        P = L.Project(self.r)
+        rows = L.impact(P, ["a-1"])
+        self.assertIn(("まとめの文", "cl-down", "最新"), [(r["kind"], r["who"], r["state"]) for r in rows])
+        edit_records(self.r, lambda rs: rs[0].update(direction="up"))
+        rows = L.impact(L.Project(self.r), ["a-1"])
+        self.assertEqual([r["state"] for r in rows if r["who"] == "cl-down"], ["読み直し"])
+        d = L.closure(L.Project(self.r), "cl-down")
+        self.assertEqual(sorted(x["id"] for x in d["records"]), ["a-1", "b-1"])
+        self.assertIn("src-paper-a", d["sources"])
+        self.assertEqual(d["sources"]["src-paper-a"]["depth"], "records")
 
 
 if __name__ == "__main__":

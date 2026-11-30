@@ -20,6 +20,10 @@ L compare RECORD [-n N]         # nearest records by the key roles, and the role
 L bib [--out FILE]              # bibliography from the source cards
 L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
 L html [--route R] [--out DIR]  # local pages
+L read [--route R] [--out DIR]  # the reading page of a route: statements in reading order, with the glue
+L leak-check --source DIR... [--min-run 12] [--min-chars 30] [--reading-only]  # runs of a source text in our own text
+L impact ID...                  # what cites this record or statement, and whether it was anchored to it as it is now
+L closure ID...                 # what a statement rests on: records, their sources and terms, and its searches
 L serve [--port 8766]           # pages on this machine; comments saved to reviews/comments/
 L groups-import TABLE --set S [--item-col C] [--group-col G] [--src SRC]   # items into groups, with records
 L highlights-from-records --set S --kind K --field F [--depth N] [--names-field NF]   # a highlight set from record fields
@@ -52,7 +56,7 @@ pool/markers.yaml     staining or pathway markers (inference chains)
 pool/map.yaml         overview map: nodes, bands, edges with a basis
 pool/vocab.yaml       canonical names and aliases per field
 pool/anchors.yaml     fingerprints each summary or marker was written against
-route/<slug>/route.yaml  sections and items of one question
+route/<slug>/route.yaml  sections and items of one question; `lead`/`after` are the glue, `diagram` draws one
 search/<id>.yaml      search ledger, with a local ids file
 coverage/*.yaml       coverage ledger of each paper
 ```
@@ -490,3 +494,50 @@ the reading queue and the search ledger. With classes, `index.html` is the atlas
 section per class, closed at first and opened from the overview, the list or a link with `#<section>`) and
 the survey is `survey.html`. Then `records.html`, `sources.html` (with depth) and `checks.html`. Each image
 carries its source and license.
+
+
+## The reading route
+
+`route/<slug>/route.yaml` is the order in which a reader should meet the statements, and the glue that
+carries one to the next:
+
+```yaml
+title: …            # the page's title
+cover: claims       # optional: warn about statements placed in no section
+intro: …            # glue before the first section
+sections:
+- id: s1
+  title: …
+  lead: |           # glue before the statements; [[id]] links to one
+  items: [cl-…, cl-…]      # statements (and markers, classes, items, searches) in reading order
+  diagram: dg-…     # optional: the diagram of this section, drawn in place
+  after: |          # glue after the statements
+```
+
+**Glue states no new fact.** It names statements by id; the facts, numbers and directions stay in the
+statements. `check` flags a number with a unit in the glue that no cited statement (or the records it
+cites) carries (`GLUE-NEW-FACT`), glue with nothing cited (`GLUE-ALONE`), a statement placed twice
+(`ROUTE-TWICE`) and, with `cover: claims`, statements placed nowhere (`ROUTE-UNPLACED`). A section is
+anchored to the statements it places (`anchor <route>/<section>`), so rewording a statement makes the
+glue around it STALE.
+
+`read` writes `read-<slug>.html`: the glue in a serif reading column, each statement with its class, its
+scope and its records folded underneath, the section's diagram in place, and a STALE mark on a statement
+whose wording changed since the glue was written. The page carries the shared comment layer.
+
+## Keeping the text our own
+
+`leak-check --source DIR` reads every source text in a directory (in name order, as one stream, so a run
+across a page break is found) and reports our own texts that share a long run with it: statements, route
+glue, notes on items, and the text a record carries. English runs are counted in words (12 by default),
+Japanese in characters (30). Only our own words are printed, never the source's. The report separates
+**texts a reader is shown** (statements, glue, notes) from **records**, where a vendor's or an author's
+sentence is often held on purpose as a quotation; `--reading-only` shows the first kind alone.
+
+## What cites this, and what does this rest on
+
+`impact ID...` lists everything written against an id — statements, marks, markers, diagram elements,
+route sections, a record that supersedes it — and whether each was anchored to the id as it is now
+(`最新`, `読み直し`, `指紋なし`). Run it before changing a record or rewording a statement.
+`closure ID...` goes the other way for a statement: its records with source, locator and direction, each
+source's licence, depth and terms, and for a gap statement the searches with their date and screening.

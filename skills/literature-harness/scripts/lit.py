@@ -385,6 +385,17 @@ class Project:
                 return [x for x in (rel.get("from"), rel.get("to")) if x and ":" in str(x)] + list(rel.get("ext") or [])
         if item_id in (self.marks or {}):
             return list((self.marks[item_id] or {}).get("claims") or [])
+        sec = self.route_section(item_id)
+        if sec is not None:            # the glue of a section is written against the statements it places
+            return list(sec.get("items") or [])
+        return None
+
+    def route_section(self, item_id):
+        """A section of a route, named <route>/<section id>; its glue is anchored to what it places."""
+        name, _, sid = str(item_id).partition("/")
+        for sec in (self.routes.get(name) or {}).get("sections") or []:
+            if sid and sec.get("id") == sid:
+                return sec
         return None
 
     def key_members(self, v):
@@ -1139,16 +1150,67 @@ def check_highlights(P, E):
                     E.append(("ERR", "HIGHLIGHT", sid, f"group {gid}: item {i} not in items.yaml"))
 
 
+VALUE_IN_TEXT = re.compile(r"(\d[\d.,]*)\s*(µM|μM|uM|nM|mM|M|µg|mg|ng|%|倍|日|時間|h|min)")
+
+
+def glue_of(sec):
+    return "\n".join(str(sec.get(k) or "") for k in ("lead", "after"))
+
+
+def facts_behind(P, ids):
+    """The words a section may lean on: the statements it places, their notes, and the values of the
+    records they cite. Glue states no new fact, so a number that appears in none of these is suspect."""
+    out = []
+    for i in ids:
+        c = P.claims.get(i)
+        if c is None:
+            continue
+        out += list(c.secs.values())
+        for rid in P.deps(i) or []:
+            r = P.records.get(rid)
+            if r:
+                out += [str(r.get(k)) for k in ("value", "unit", "value_text") if r.get(k) is not None]
+                out += [str(v) for v in (r.get("conditions") or {}).values()]
+    return "\n".join(out)
+
+
 def check_routes(P, E):
     known = set(P.claims) | {m.get("id") for m in P.markers or [] if isinstance(m, dict)} | \
         {c.get("id") for c in P.classes or [] if isinstance(c, dict)} | \
         {i.get("id") for i in P.items or [] if isinstance(i, dict)} | \
         {r.get("id") for r in P.relations or [] if isinstance(r, dict)} | set(P.searches)
     for name, rt in P.routes.items():
+        placed = {}
         for sec in rt.get("sections") or []:
-            for it in sec.get("items") or []:
+            sid = sec.get("id")
+            if not sid:
+                E.append(("ERR", "ROUTE", name, "a section has an id")); continue
+            ids = list(sec.get("items") or [])
+            for it in ids:
                 if it not in known:
-                    E.append(("ERR", "ROUTE", name, f"{sec.get('id')}: item {it} not found"))
+                    E.append(("ERR", "ROUTE", name, f"{sid}: item {it} not found"))
+                elif it in placed:
+                    E.append(("WARN", "ROUTE-TWICE", name, f"{it} is placed in {placed[it]} and {sid}"))
+                else:
+                    placed[it] = sid
+            if sec.get("diagram") and sec["diagram"] not in P.diagrams:
+                E.append(("ERR", "ROUTE", name, f"{sid}: diagram {sec['diagram']} not found"))
+            glue = glue_of(sec)
+            if glue.strip():
+                if not ids:
+                    E.append(("WARN", "GLUE-ALONE", f"{name}/{sid}", "つなぎの文だけで、引くまとめの文がない"))
+                behind = facts_behind(P, ids)
+                new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(glue)
+                              if m.group(1) not in behind})
+                if new:
+                    E.append(("WARN", "GLUE-NEW-FACT", f"{name}/{sid}",
+                              "つなぎの文に、引いたまとめの文にない数値がある: " + "、".join(new[:5])))
+                anchored(P, f"{name}/{sid}", [i for i in ids if i in P.claims], E)
+        if rt.get("cover") == "claims":
+            left = [c for c, v in P.claims.items() if v.kind == "claim" and c not in placed]
+            if left:
+                E.append(("WARN", "ROUTE-UNPLACED", name,
+                          f"{len(left)} 件のまとめの文がどの節にも置かれていない: " + ", ".join(sorted(left)[:5])))
 
 
 def check(P):
@@ -1326,6 +1388,185 @@ def queue(P, marked_only=False):
     order = {"読む": 0, "取り込む": 1, "済み": 2}
     rows.sort(key=lambda r: (not r["marks"], order[r["state"]], r["search"], r["id"]))
     return rows
+
+
+WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9'’\-]*")
+CJK_RE = re.compile(r"[぀-ヿ㐀-鿿]")
+
+
+def our_texts(P):
+    """Text this project would put in front of a reader, by id: the statements and their notes, the
+    route's glue, what a record carries as text, and notes on items."""
+    out = {}
+    for cid, c in P.claims.items():
+        out[cid] = "\n".join(str(v) for v in c.secs.values())
+    for name, rt in P.routes.items():
+        for sec in rt.get("sections") or []:
+            t = glue_of(sec)
+            if t.strip():
+                out[f"{name}/{sec.get('id')}"] = t
+    for rid, r in P.records.items():
+        v = r.get("value")
+        bits = [str(r.get("value_text") or ""), str(v.get("text") or "") if isinstance(v, dict) else "",
+                str(r.get("note") or "")]
+        t = "\n".join(b for b in bits if b.strip())
+        if t.strip():
+            out[rid] = t
+    for it in P.items or []:
+        if isinstance(it, dict) and it.get("note"):
+            out[str(it.get("id"))] = str(it["note"])
+    return out
+
+
+def _runs(ours, grams, n, min_len, join):
+    """Maximal stretches of `ours` whose every window of n units is also in the source."""
+    hits = [i for i in range(len(ours) - n + 1) if tuple(ours[i:i + n]) in grams]
+    runs, start, prev = [], None, None
+    for i in hits + [None]:
+        if start is None:
+            start, prev = i, i; continue
+        if i is not None and i == prev + 1:
+            prev = i; continue
+        length = prev - start + n
+        if length >= min_len:
+            runs.append({"len": length, "text": join(ours[start:prev + n])})
+        start, prev = i, i
+    return runs
+
+
+def leak_runs(P, source_dirs, min_run=12, min_chars=30, ngram=8, cgram=12):
+    """Ids whose text shares a long run with a source text. One directory is read in name order as one
+    stream, so a run across a page break is found. Only our own words are reported, never the source."""
+    words, chars = set(), set()
+    for d in source_dirs:
+        files = sorted(p for p in Path(d).rglob("*") if p.suffix.lower() in (".txt", ".md", ".xml", ".html", ".htm"))
+        stream = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in files)
+        w = [x.lower() for x in WORD_RE.findall(stream)]
+        words |= {tuple(w[i:i + ngram]) for i in range(len(w) - ngram + 1)}
+        c = re.sub(r"\s+", "", "".join(CJK_RE.findall(stream)))
+        chars |= {tuple(c[i:i + cgram]) for i in range(len(c) - cgram + 1)}
+    found = []
+    for tid, text in sorted(our_texts(P).items()):
+        for run in _runs([x.lower() for x in WORD_RE.findall(text)], words, ngram, min_run, " ".join):
+            found.append({"id": tid, "kind": "英語", **run})
+        for run in _runs(re.sub(r"\s+", "", "".join(CJK_RE.findall(text))), chars, cgram, min_chars, "".join):
+            found.append({"id": tid, "kind": "日本語", **run})
+    return sorted(found, key=lambda r: -r["len"])
+
+
+def cmd_leak_check(P, a):
+    dirs = a.source or [str(d) for d in [(P.cfg.get("vendor") or {}).get("dir")] if d]
+    if not dirs:
+        print("--source DIR (原文のある場所) を指定する"); return 1
+    dirs = [P.root / d if not Path(d).is_absolute() else Path(d) for d in dirs]
+    missing = [str(d) for d in dirs if not d.exists()]
+    if missing:
+        print(f"not found: {', '.join(missing)}"); return 1
+    rows = leak_runs(P, dirs, a.min_run, a.min_chars)
+    for r in rows:
+        r["where"] = ("まとめの文" if r["id"] in P.claims else
+                      "つなぎの文" if P.route_section(r["id"]) is not None else
+                      "記録" if r["id"] in P.records else "品目の注")
+    shown = [r for r in rows if not a.reading_only or r["where"] != "記録"]
+    for r in shown[:a.limit]:
+        print(f"{r['len']:4} {r['kind']} {r['where']:6} {r['id']:28} {r['text'][:100]}")
+    kinds = {}
+    for r in rows:
+        kinds[r["where"]] = kinds.get(r["where"], 0) + 1
+    danger = sum(n for k, n in kinds.items() if k != "記録")
+    print(f"-- {len(rows)} 件の連続一致（英語 {a.min_run} 語以上・日本語 {a.min_chars} 字以上）"
+          f"／調べた文 {len(our_texts(P))} 件： " + "、".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+    print("   読ませる文（まとめの文・つなぎの文・品目の注）に原文の連続は "
+          + (f"{danger} 件ある。直すか、引用と分かる形にする" if danger else "ない"))
+    return 0
+
+
+def citers(P, target):
+    """What was written against `target` and would have to be reread if it changed."""
+    out = []
+    for cid in P.claims:
+        if target in (P.deps(cid) or []):
+            out.append(("まとめの文", cid))
+    for iid, m in (P.marks or {}).items():
+        if target in ((m or {}).get("claims") or []):
+            out.append(("印", iid))
+    for m in P.markers or []:
+        if isinstance(m, dict) and target in (m.get("chain") or []):
+            out.append(("目印", m.get("id")))
+    for did, dg in P.diagrams.items():
+        for eid, _kind, el in diagram_elements(dg, P):
+            if el.get("claim") == target or target in (el.get("basis") or []) or el.get("marker") == target:
+                out.append(("図の要素", f"{did}/{eid}"))
+    for name, rt in P.routes.items():
+        for sec in rt.get("sections") or []:
+            if target in (sec.get("items") or []):
+                out.append(("読み物の節", f"{name}/{sec.get('id')}"))
+    for r in P.records.values():
+        if r.get("supersedes") == target:
+            out.append(("置き換えた記録", r["id"]))
+    return out
+
+
+def impact(P, ids):
+    """For each id: what cites it, and whether that citer was anchored to the id as it is now."""
+    rows = []
+    for target in ids:
+        live = P.fingerprint(target)
+        for kind, who in citers(P, target):
+            an = (P.anchors or {}).get(who) or {}
+            state = ("読み直し" if an.get(target) and live and an[target] != live
+                     else "指紋なし" if target not in an else "最新")
+            rows.append({"id": target, "kind": kind, "who": who, "state": state})
+    return rows
+
+
+def cmd_impact(P, a):
+    rows = impact(P, a.ids)
+    for r in rows:
+        print(f"{r['id']:24} -> {r['kind']:10} {r['who']:28} {r['state']}")
+    print(f"-- {len(rows)} 件がこれを引いている")
+    return 0
+
+
+def closure(P, cid):
+    """What a statement rests on: its records with their sources and terms, and the searches it cites."""
+    c = P.claims.get(cid)
+    if c is None:
+        return None
+    out = {"id": cid, "kind": c.kind, "records": [], "searches": [], "sources": {}}
+    for rid in list(c.get("supports", [])) + list(c.get("against", [])) + list(c.get("null", [])):
+        r = P.records.get(rid)
+        if r is None:
+            continue
+        out["records"].append({"id": rid, "src": r.get("src"), "loc": r.get("loc"),
+                               "direction": r.get("direction"), "about": r.get("about")})
+        s = P.sources.get(r.get("src"))
+        if s is not None:
+            out["sources"][r["src"]] = {"title": s.get("title"), "license": s.get("license"),
+                                        "access": s.get("access"), "depth": P.depth(r.get("src")),
+                                        "terms_url": s.get("terms_url")}
+    for sid in c.get("searches", []) or []:
+        s = P.searches.get(sid) or {}
+        ids = read_ids(P, s) or []
+        dec = s.get("decisions") or {}
+        out["searches"].append({"id": sid, "date": s.get("date"), "hits": len(ids),
+                                "screened": sum(1 for i in ids if i in dec)})
+    return out
+
+
+def cmd_closure(P, a):
+    for cid in a.ids:
+        d = closure(P, cid)
+        if d is None:
+            print(f"{cid}: まとめの文ではない"); continue
+        print(f"\n## {cid} ({d['kind']})")
+        for r in d["records"]:
+            print(f"  記録 {r['id']:20} {r['direction'] or '-':6} {r['src']} / {r['loc']}")
+        for sid, s in d["sources"].items():
+            print(f"  資料 {sid:24} {s['license'] or '-'} / {DEPTH_JA.get(s['depth'], s['depth'])} / {s['terms_url'] or '-'}")
+        for s in d["searches"]:
+            print(f"  検索 {s['id']:24} {s['date']} ヒット {s['hits']} 件、選別 {s['screened']} 件")
+    return 0
 
 
 def cmd_queue(P, a):
@@ -1753,6 +1994,18 @@ def cmd_highlights_from_records(P, a):
     return 0
 
 
+def cmd_read(P, a):
+    import read_html
+    out = Path(a.out).resolve() if a.out else P.path("out", "out")
+    out.mkdir(parents=True, exist_ok=True)
+    pages = read_html.build(P, out, route=a.route)
+    if not pages:
+        print("route/<slug>/route.yaml がない（sections に文の id を並べる）"); return 1
+    for p in pages:
+        print(p)
+    return 0
+
+
 def cmd_html(P, a):
     import atlas_html
     out = Path(a.out).resolve() if a.out else P.path("out", "out")
@@ -1789,6 +2042,12 @@ def main(argv=None):
     s.add_argument("--id-col"); s.add_argument("--id-db", help="where the table's own number goes in item ids")
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8766)
     s.add_argument("--no-build", action="store_true")
+    s = sub.add_parser("read"); s.add_argument("--route"); s.add_argument("--out")
+    s = sub.add_parser("leak-check"); s.add_argument("--source", nargs="*")
+    s.add_argument("--min-run", type=int, default=12); s.add_argument("--min-chars", type=int, default=30)
+    s.add_argument("--limit", type=int, default=40); s.add_argument("--reading-only", action="store_true")
+    s = sub.add_parser("impact"); s.add_argument("ids", nargs="+")
+    s = sub.add_parser("closure"); s.add_argument("ids", nargs="+")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         cmd_init(a.root); return 0
@@ -1797,7 +2056,9 @@ def main(argv=None):
             "anchor": cmd_anchor, "search-diff": cmd_search_diff, "html": cmd_html, "queue": cmd_queue,
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
-            "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair}[a.cmd](P, a)
+            "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
+            "read": cmd_read, "leak-check": cmd_leak_check, "impact": cmd_impact,
+            "closure": cmd_closure}[a.cmd](P, a)
 
 
 if __name__ == "__main__":
