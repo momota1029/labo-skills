@@ -10,6 +10,7 @@ import re
 import atlas_html
 import diagram_svg
 import lit
+import prose
 
 e = atlas_html.e
 
@@ -31,22 +32,25 @@ CSS = """
 .rd figure.dg svg{max-width:100%;height:auto}
 .rd .miss{color:var(--bad)}
 @media (max-width:600px){.rd .glue{font-size:15.5px;line-height:1.9}}
-"""
+""" + prose.CSS
 
-LINK = re.compile(r"\[\[([^\]]+)\]\]")
+LINK = re.compile(r"\[\[([^\]]+)\]\]")   # [[id]] or [[id|書き方]]
 
 
 def inline(P, text, known):
-    """Escaped text in which [[id]] became a link to that statement; an unknown id is marked."""
+    """Escaped text in which [[id]] became a link to that statement, or a term that opens where it
+    stands; an id we do not have is marked."""
     def sub(m):
-        i = m.group(1)
-        return (f'<a href="#{e(i)}">{e(short(P, i))}</a>' if i in known
+        i, shown = m.group(1).split("|")[0].strip(), (m.group(1).split("|") + [""])[1].strip()
+        if i in P.terms:
+            return prose.term_html(P, i, shown or None)
+        return (f'<a href="#{e(i)}">{e(shown or short(P, i))}</a>' if i in known
                 else f'<span class="miss">[[{e(i)}]]</span>')
     return LINK.sub(sub, e(str(text or "")))
 
 
 def glue_html(P, text, known):
-    """Glue as paragraphs; [[id]] becomes a link to the statement, and an unknown id is marked."""
+    """Glue as paragraphs; [[id]] becomes a link to the statement or opens a term."""
     return "".join(f"<p>{inline(P, para, known)}</p>"
                    for para in re.split(r"\n{2,}", str(text or "")) if para.strip())
 

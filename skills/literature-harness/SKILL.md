@@ -151,9 +151,15 @@ the point honest: it cites statements (`POINT-CITES`), states no number they do 
 The reader of a point is laid out as a method paper is read, and the order — the one thing a paper gives
 for free — comes from the point, so the same cards make a different reading for every point:
 
-- **main text**: per section, the key statements, each with **its own figure cropped to that one
-  statement** (the nodes its targets sit on, the marks of its items, the arrows that cite it), then the
-  statement and its 要点.
+- **main text**: our own running text, with the key statements and the figures inside it. A section's
+  `read` is the order the reader meets things: `text` (what we say in our own words), `claim` (a key
+  statement, drawn with **its own figure cropped to that one statement** — the nodes its targets sit on,
+  the marks of its items, the arrows that cite it — then the statement and its 要点), `diagram` (a figure
+  of its own) and `term`. Explain what a word means, where the pathway runs and what the figure shows
+  **before** the statement that needs it; a section with no `read` falls back to the key statements alone.
+  The checks hold the text to the records: `DIAGRAM-UNREAD` for a figure or statement with no sentence
+  reading it, `POINT-READ` for a statement or figure that is not this section's or a key statement left
+  unplaced, and `POINT-NEW-FACT` per section for a number no statement it places carries.
 - **付録 A**: the whole map, then every statement of every section with the records behind it.
 - **付録 B**: what the statements say against **what was actually done**, row by row and typed —
   一致 (the same thing), 代理 (a stand-in was measured), 選択 (the experiment fixed what the sentence
@@ -164,10 +170,27 @@ for free — comes from the point, so the same cards make a different reading fo
 - **付録 C**: the sources themselves as a figure — the same data reported twice (`same_data_as`), stated
   relations between works, records that contradict each other, and sources that merely look at the same
   thing. A survey's weight depends on this and the pathway map says nothing about it.
-- **付録 D**: the sources, their licences, how deeply they were read and where their terms were checked.
+- **付録 D**: the words this reading explains, in full, and the sources — their licences, how deeply they
+  were read and where their terms were checked.
 
-`walk.html` is the workbench for finding a point: pick a target, a compound, a direction, a system or a
+`read-point` writes these pages; `walk.html` is the workbench for finding a point: pick a target, a compound, a direction, a system or a
 mark, reorder, and when a combination reads well, turn it into a point card.
+
+### Words the reader may not have
+
+`pool/terms/<id>.md` (`kind: term`) explains one word in our own words: `## 説明` (two or three sentences:
+what the thing is and what it does in this project's story) and an optional `## もっと言うと` for the part
+only some readers want. The card declares the ways the word is written (`title`, `aliases`) and the
+vocabulary entries it stands for (`covers`), and `sources` says where we read it — an openly licensed
+database entry or a paper we have taken in; a card with no source is warned about (`TERM-SOURCE`), one
+with no explanation is an error (`TERM-TEXT`), and two cards claiming the same word collide
+(`TERM-TWICE`). `[[tm-id]]` or `[[tm-id|書き方]]` in any of our text — a point's prose, a route's glue, a
+statement's note — **opens the explanation where the word stands**, and 付録 D lists the same explanations
+with their long form and where they came from. The check reads the prose as the reader sees it: a word of
+the project's own vocabulary used with no card is `TERM-UNDEFINED`, and a word that has a card the reading
+never opens is `TERM-UNLINKED` (`[reader].explain_roles` chooses which roles' vocabulary is watched,
+`[reader].require_terms = false` turns both off). `terms` lists the cards, where they are read and the
+words still without one.
 
 ## The reading route and keeping the text our own
 

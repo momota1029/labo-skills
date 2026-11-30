@@ -14,6 +14,7 @@ import re
 
 import diagram_svg
 import lit
+import prose
 import walk_html
 
 e = H.escape
@@ -47,7 +48,14 @@ table.corr td.k{white-space:nowrap;width:4em}
 .srcmap svg{width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:8px}
 .srcmap .lg span{font-size:12px;margin-right:12px}
 .rec{border-top:1px dotted var(--line);padding:5px 0;font-size:12.5px}
-"""
+figure.dgb{margin:14px 0}
+figure.dgb .fx{border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px}
+figure.dgb svg.dg{width:100%;height:auto}
+figure.dgb figcaption{margin-top:4px}
+.terms dt{font-weight:600;margin-top:12px}
+.terms dd{margin:2px 0 0 0;font-size:13.5px;line-height:1.85;color:#333}
+.terms dd.more{color:#444;background:#f7f9fb;border-left:3px solid var(--acc);padding:6px 10px;margin-top:4px}
+""" + prose.CSS
 
 KIND_ORDER = ["outside", "proxy", "choice", "match"]
 
@@ -88,14 +96,48 @@ def key_block(P, cid, label, steps):
             + f'<div class="go">詳しい読みと記録 {n} 件は付録 A、言っていることと実際にやったことの対応は付録 B。</div></div>')
 
 
+def figure_block(P, did, refs, title=None):
+    dg = P.diagrams.get(did) or {}
+    fig = focused_svg(P, did, refs) if refs else (
+        f'<div class="fx">{diagram_svg.svg(P, did, dg)}</div>')
+    cap = title or dg.get("title") or did
+    return (f'<figure class="dgb" id="dg-{e(did)}">{fig}'
+            f'<figcaption class="no">図　{e(cap)}　<code>{e(did)}</code></figcaption></figure>')
+
+
+def claim_href(s, cid):
+    """A statement named in the text: to its place in the main text if it is read there, else to 付録 A."""
+    return f"#key-{cid}" if cid in s["main"] else f"#a-{cid}"
+
+
+def read_block(P, s, i, steps):
+    """A section read in the order it was written: our text, the statements where they are needed, and
+    the figures we have just put into words."""
+    out, j = [], 0
+    for it in s["read"]:
+        if it.get("text"):
+            out.append(prose.html(P, it["text"], set(P.claims), href=lambda i: claim_href(s, i)))
+        if it.get("diagram"):
+            out.append(figure_block(P, it["diagram"], list(it.get("refs") or []), it.get("title")))
+        if it.get("term") and it["term"] in P.terms:
+            out.append(f'<p class="pr">{prose.term_html(P, it["term"])}</p>')
+        if it.get("claim") and it["claim"] in P.claims:
+            j += 1
+            out.append(key_block(P, it["claim"], f"{i}-{j}", steps))
+    return "".join(out)
+
+
 def main_text(P, pid, steps):
     pt = P.points[pid]
     out = []
     for i, s in enumerate(lit.point_sections(P, pt), 1):
         out.append(f'<h3 class="sec" id="sec-{e(s["id"])}">{i}. {e(s["title"] or s["id"])}</h3>')
-        for j, cid in enumerate(s["main"], 1):
-            if cid in P.claims:
-                out.append(key_block(P, cid, f"{i}-{j}", steps))
+        if s["read"]:
+            out.append(read_block(P, s, i, steps))
+        else:
+            for j, cid in enumerate(s["main"], 1):
+                if cid in P.claims:
+                    out.append(key_block(P, cid, f"{i}-{j}", steps))
         if s["also"]:
             names = "、".join(f'<a href="#a-{e(c)}">{e((P.claims[c].secs.get("文") or c)[:22])}…</a>'
                               for c in s["also"] if c in P.claims)
@@ -281,14 +323,40 @@ def appendix_d(P, pid):
         f'<td>{e((P.sources.get(s) or {}).get("license"))}</td>'
         f'<td>{e(lit.DEPTH_JA.get(P.depth(s), P.depth(s)))}</td>'
         f'<td class="note">{e((P.sources.get(s) or {}).get("terms_url"))}</td></tr>' for s in srcs)
-    return ('<table class="corr"><tr><th>資料</th><th>利用条件</th><th>読みの深さ</th><th>条件の出どころ</th></tr>'
-            + rows + "</table>")
+    return (terms_html(P, pid)
+            + '<h4>資料</h4><table class="corr"><tr><th>資料</th><th>利用条件</th><th>読みの深さ</th>'
+              '<th>条件の出どころ</th></tr>' + rows + "</table>")
+
+
+def terms_html(P, pid):
+    """The words this reading explains, in full: the short form opens in the text, the long form is here."""
+    pt = P.points[pid]
+    text = lit.read_texts(lit.point_sections(P, pt)) + "\n" + "\n".join(str(v) for v in pt.secs.values())
+    used = [t for t in P.terms if t in {m.group(1).strip() for m in lit.LINK_RE.finditer(text)}]
+    if not used:
+        return ""
+    parts = ['<h4>用語</h4><p class="note">本文では語のところで開く。ここは同じ説明の一覧で、'
+             '読んだ先と、もっと言うとどうなるかを付けてある。</p><dl class="terms">']
+    for tid in used:
+        t = P.terms[tid]
+        srcs = [s for s in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
+        where = "、".join((P.sources.get(s) or {}).get("title") or
+                          ((P.sources.get((P.records.get(s) or {}).get("src")) or {}).get("title") or s)
+                          for s in srcs)
+        parts.append(f'<dt id="d-{e(tid)}">{e(t.get("title") or tid)}</dt>'
+                     f'<dd>{e(t.secs.get("説明") or "")}</dd>'
+                     + (f'<dd class="more">{e(t.secs.get("もっと言うと"))}</dd>'
+                        if t.secs.get("もっと言うと") else "")
+                     + (f'<dd class="note">読んだ先：{e(where)}</dd>' if where else ""))
+    return "".join(parts) + "</dl>"
 
 
 def body(P, pid):
     pt = P.points[pid]
     steps = walk_html.walk_data(P)
-    head, _says = walk_html.point_head(P, pid)
+    mains = {c for s in lit.point_sections(P, pt) for c in s["main"]}
+    head, _says = walk_html.point_head(
+        P, pid, href=lambda i: f"#key-{i}" if i in mains else f"#a-{i}")
     cids = lit.point_claims(P, pid)
     return (f"<style>{CSS}</style><div class=\"rdr\">" + head
             + main_text(P, pid, steps)

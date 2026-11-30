@@ -163,6 +163,9 @@ class Project:
         self.points = {}      # 言いたいこと: a point to be made, citing statements rather than records
         for p in sorted(self.root.glob("pool/points/*.md")):
             self._card(p, self.points, ("point",))
+        self.terms = {}       # 用語: a word the reader may not have, explained in our own words
+        for p in sorted(self.root.glob("pool/terms/*.md")):
+            self._card(p, self.terms, ("term",))
         self.records, self.record_file = {}, {}
         for p in sorted(self.root.glob("pool/records/*.yaml")):
             try:
@@ -1162,7 +1165,8 @@ def check_highlights(P, E):
                     E.append(("ERR", "HIGHLIGHT", sid, f"group {gid}: item {i} not in items.yaml"))
 
 
-VALUE_IN_TEXT = re.compile(r"(\d[\d.,]*)\s*(µM|μM|uM|nM|mM|M|µg|mg|ng|%|倍|日|時間|h|min)")
+VALUE_IN_TEXT = re.compile(r"(?<![A-Za-z0-9])(\d[\d.,]*)\s*(µM|μM|uM|nM|mM|M|µg|mg|ng|%|倍|日|時間|h|min)"
+                           r"(?![A-Za-z])")   # not the 38 of p38 MAPK
 
 
 def glue_of(sec):
@@ -1324,9 +1328,30 @@ def point_sections(P, pt):
     secs = pt.get("sections")
     if secs:
         return [{"id": s.get("id") or f"s{i}", "title": s.get("title") or "",
-                 "main": list(s.get("main") or []), "also": list(s.get("also") or [])}
+                 "main": list(s.get("main") or []), "also": list(s.get("also") or []),
+                 "read": read_of(s)}
                 for i, s in enumerate(secs, 1) if isinstance(s, dict)]
-    return [{"id": "s1", "title": "", "main": list(pt.get("says") or []), "also": []}]
+    return [{"id": "s1", "title": "", "main": list(pt.get("says") or []), "also": [], "read": []}]
+
+
+def read_of(sec):
+    """How a section is read: our own text, the statements and the figures, in the order they are met.
+    `lead` and `after` are the text that comes before and after everything else."""
+    out = []
+    if (sec.get("lead") or "").strip() if isinstance(sec.get("lead"), str) else False:
+        out.append({"text": sec["lead"]})
+    for it in sec.get("read") or []:
+        if isinstance(it, str):
+            out.append({"text": it})
+        elif isinstance(it, dict):
+            out.append(dict(it))
+    if (sec.get("after") or "").strip() if isinstance(sec.get("after"), str) else False:
+        out.append({"text": sec["after"]})
+    return out
+
+
+def read_texts(secs):
+    return "\n\n".join(str(it.get("text") or "") for s in secs for it in s["read"] if it.get("text"))
 
 
 def point_claims(P, pid):
@@ -1335,6 +1360,125 @@ def point_claims(P, pid):
     for s in point_sections(P, P.points[pid]):
         out += [c for c in s["main"] + s["also"] if c not in out]
     return out
+
+
+READ_KEYS = {"text", "claim", "diagram", "term", "refs", "title"}
+LINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]")
+
+
+def term_words(P):
+    """Every word a term card explains: its title, its aliases and the keys it covers."""
+    out = {}
+    for tid, t in P.terms.items():
+        for w in [t.get("title"), t.get("word")] + list(t.get("aliases") or []) + list(t.get("covers") or []):
+            if w:
+                out.setdefault(str(w), tid)
+    return out
+
+
+def explain_words(P):
+    """Words of the project's own vocabulary that a reader may not have: the names and aliases of the
+    families of the roles `[reader].explain_roles` names (the key role by default)."""
+    roles = reader_cfg(P, "explain_roles", None) or list((P.vocab or {}).keys())
+    out = []
+    for role in roles:
+        for name, v in ((P.vocab or {}).get(role) or {}).items():
+            out.append(str(name))
+            out += [str(a) for a in ((v or {}).get("aliases") or [])]
+    return sorted(set(out), key=len, reverse=True)
+
+
+def mentions(word, text):
+    w = re.escape(str(word))
+    if re.fullmatch(r"[\x00-\x7f]+", str(word)):
+        w = r"(?<![A-Za-z0-9])" + w + r"(?![A-Za-z0-9])"
+    return re.search(w, text) is not None
+
+
+def check_terms(P, E):
+    """用語: a word is explained in our own words, in one place, with where we read it."""
+    for tid, t in P.terms.items():
+        if not (t.secs.get("説明") or t.secs.get("Explanation")):
+            E.append(("ERR", "TERM-TEXT", tid, "用語の札には ## 説明 がいる"))
+        for s in ("説明", "もっと言うと", "Explanation", "More"):
+            for m in LINK_RE.finditer(t.secs.get(s) or ""):
+                E.append(("WARN", "TERM-LINK", tid,
+                          f"説明の中の [[{m.group(1)}]] は開かない（説明は語そのものを言い切る）"))
+        srcs = [s for s in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
+        if not srcs:
+            E.append(("WARN", "TERM-SOURCE", tid, "この説明をどこで読んだのか（sources）がない"))
+        for s in srcs:
+            if s not in P.sources and s not in P.records:
+                E.append(("ERR", "TERM-SOURCE", tid, f"{s} は資料でも記録でもない"))
+    owners = {}
+    for tid, t in P.terms.items():
+        for w in [t.get("title"), t.get("word")] + list(t.get("aliases") or []) + list(t.get("covers") or []):
+            if w and tid not in owners.setdefault(str(w), []):
+                owners[str(w)].append(tid)
+    for w, ids in owners.items():
+        if len(ids) > 1:
+            E.append(("WARN", "TERM-TWICE", ids[0], f"「{w}」を {', '.join(ids[1:])} も名乗っている"))
+
+
+def shown_text(text):
+    """The text as the reader sees it: `[[id|書き方]]` leaves the 書き方, `[[id]]` leaves nothing, so a
+    word inside an id is not mistaken for a word in the prose."""
+    return LINK_RE.sub(lambda m: (m.group(0).split("|")[1][:-2] if "|" in m.group(0) else " "), str(text or ""))
+
+
+def check_point_prose(P, pid, pt, secs, E):
+    """The running text of a point: it reads the figures it shows, explains the words it uses, and
+    carries no number the statements it places do not carry."""
+    for s in secs:
+        prose = ""
+        for it in s["read"]:
+            bad = set(it) - READ_KEYS
+            if bad:
+                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 読みの要素に {sorted(bad)} は使えない"))
+            if it.get("claim") and it["claim"] not in s["main"] + s["also"]:
+                E.append(("ERR", "POINT-READ", pid,
+                          f"{s['id']}: {it['claim']} はこの節の main / also にない"))
+            if it.get("diagram") and it["diagram"] not in P.diagrams:
+                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 図 {it['diagram']} がない"))
+            if it.get("term") and it["term"] not in P.terms:
+                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 用語 {it['term']} がない"))
+            if (it.get("diagram") or it.get("claim")) and not prose.strip():
+                E.append(("WARN", "DIAGRAM-UNREAD", pid,
+                          f"{s['id']}: {it.get('diagram') or it.get('claim')} の前に、それを読む文がない"))
+            prose += "\n\n" + shown_text(it.get("text"))
+        if s["read"]:
+            placed = {it["claim"] for it in s["read"] if it.get("claim")}
+            missing = [c for c in s["main"] if c not in placed]
+            if missing:
+                E.append(("WARN", "POINT-READ", pid,
+                          f"{s['id']}: 本文に出す文 {'、'.join(missing)} が読みの並びに置かれていない"))
+        behind = facts_behind(P, s["main"] + s["also"])
+        new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(prose) if m.group(1) not in behind})
+        if new:
+            E.append(("WARN", "POINT-NEW-FACT", pid,
+                      f"{s['id']}: 読ませる文に、引いた文にない数値がある: " + "、".join(new[:5])))
+    raw = read_texts(secs) + "\n" + "\n".join(str(v) for v in pt.secs.values())
+    linked = {m.group(1).strip() for m in LINK_RE.finditer(raw)}
+    text = shown_text(raw)
+    for i in linked:
+        if i not in P.terms and i not in P.claims and i not in P.records and i not in P.diagrams:
+            E.append(("ERR", "POINT-READ", pid, f"[[{i}]] は用語でも文でも記録でも図でもない"))
+    if not reader_cfg(P, "require_terms", True):
+        return
+    words = term_words(P)
+    rest = text                      # a word inside a term already opened here is explained already
+    for w in sorted((w for w, tid in words.items() if tid in linked), key=len, reverse=True):
+        rest = rest.replace(w, "□")
+    for w, tid in sorted(words.items()):
+        if mentions(w, rest) and tid not in linked:
+            E.append(("WARN", "TERM-UNLINKED", pid,
+                      f"「{w}」を使っているのに {tid} を開いていない（[[{tid}]] で説明が出る）"))
+    for w in explain_words(P):
+        if w in words or not mentions(w, rest):
+            continue
+        if any(mentions(w, k) for k in words):
+            continue
+        E.append(("WARN", "TERM-UNDEFINED", pid, f"「{w}」を説明せずに使っている（pool/terms/ に札を作る）"))
 
 
 def check_points(P, E):
@@ -1382,6 +1526,7 @@ def check_points(P, E):
         if hidden:
             E.append(("WARN", "POINT-AGAINST", pid,
                       "逆の記録がある文を引いているのに、逆の側に触れていない: " + "、".join(hidden[:5])))
+        check_point_prose(P, pid, pt, secs, E)
         anchored(P, pid, [c for c in says + list(pt.get("against", [])) if c in P.claims], E)
 
 
@@ -1398,6 +1543,7 @@ def check(P):
     check_marks(P, E)
     check_relations(P, E)
     check_diagrams(P, E)
+    check_terms(P, E)
     check_highlights(P, E)
     check_routes(P, E)
     check_points(P, E)
@@ -1578,6 +1724,15 @@ def our_texts(P):
             t = glue_of(sec)
             if t.strip():
                 out[f"{name}/{sec.get('id')}"] = t
+    for tid, t in P.terms.items():
+        out[tid] = "\n".join(str(v) for v in t.secs.values())
+    for pid, pt in P.points.items():
+        secs = point_sections(P, pt)
+        out[pid] = "\n".join(str(v) for v in pt.secs.values())
+        for sec in secs:
+            t = "\n\n".join(str(i.get("text") or "") for i in sec["read"] if i.get("text"))
+            if t.strip():
+                out[f"{pid}/{sec['id']}"] = t
     for rid, r in P.records.items():
         v = r.get("value")
         bits = [str(r.get("value_text") or ""), str(v.get("text") or "") if isinstance(v, dict) else "",
@@ -1638,6 +1793,8 @@ def cmd_leak_check(P, a):
     rows = leak_runs(P, dirs, a.min_run, a.min_chars)
     for r in rows:
         r["where"] = ("まとめの文" if r["id"] in P.claims else
+                      "用語の説明" if r["id"] in P.terms else
+                      "読ませる文" if r["id"].split("/")[0] in P.points else
                       "つなぎの文" if P.route_section(r["id"]) is not None else
                       "記録" if r["id"] in P.records else "品目の注")
     shown = [r for r in rows if not a.reading_only or r["where"] != "記録"]
@@ -1649,7 +1806,7 @@ def cmd_leak_check(P, a):
     danger = sum(n for k, n in kinds.items() if k != "記録")
     print(f"-- {len(rows)} 件の連続一致（英語 {a.min_run} 語以上・日本語 {a.min_chars} 字以上）"
           f"／調べた文 {len(our_texts(P))} 件： " + "、".join(f"{k} {n}" for k, n in sorted(kinds.items())))
-    print("   読ませる文（まとめの文・つなぎの文・品目の注）に原文の連続は "
+    print("   読ませる文（まとめの文・読ませる文・用語の説明・つなぎの文・品目の注）に原文の連続は "
           + (f"{danger} 件ある。直すか、引用と分かる形にする" if danger else "ない"))
     return 0
 
@@ -2179,6 +2336,28 @@ def cmd_read(P, a):
     return 0
 
 
+def cmd_terms(P, a):
+    """The words this project explains, and where they are read."""
+    words = term_words(P)
+    use = {}
+    for pid, pt in P.points.items():
+        secs = point_sections(P, pt)
+        text = read_texts(secs) + "\n" + "\n".join(str(v) for v in pt.secs.values())
+        for i in {m.group(1).strip() for m in LINK_RE.finditer(text)}:
+            use.setdefault(i, []).append(pid)
+    for tid, t in sorted(P.terms.items()):
+        ws = sorted({w for w, i in words.items() if i == tid})
+        srcs = list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])
+        print(f"{tid:28} {'・'.join(ws)[:40]:42} 読ませる所 {len(use.get(tid) or [])}"
+              f"  出どころ {'、'.join(srcs) or '—'}")
+        print(f"   {(t.secs.get('説明') or '').splitlines()[0][:96] if t.secs.get('説明') else '（説明がない）'}")
+    missing = sorted({w for pid in P.points for w in explain_words(P)
+                      if w not in words and mentions(w, read_texts(point_sections(P, P.points[pid]))
+                                                      + "\n".join(str(v) for v in P.points[pid].secs.values()))})
+    print(f"-- 用語 {len(P.terms)} 件。札のない語 {len(missing)} 件" + ("： " + "、".join(missing[:12]) if missing else ""))
+    return 0
+
+
 def cmd_read_point(P, a):
     import reader_html
     out = Path(a.out).resolve() if a.out else P.path("out", "out")
@@ -2237,6 +2416,7 @@ def main(argv=None):
     s.add_argument("--no-build", action="store_true")
     s = sub.add_parser("read"); s.add_argument("--route"); s.add_argument("--out")
     s = sub.add_parser("read-point"); s.add_argument("--id"); s.add_argument("--out")
+    s = sub.add_parser("terms")
     s = sub.add_parser("leak-check"); s.add_argument("--source", nargs="*")
     s.add_argument("--min-run", type=int, default=12); s.add_argument("--min-chars", type=int, default=30)
     s.add_argument("--limit", type=int, default=40); s.add_argument("--reading-only", action="store_true")
@@ -2251,7 +2431,7 @@ def main(argv=None):
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
-            "read": cmd_read, "read-point": cmd_read_point, "leak-check": cmd_leak_check, "impact": cmd_impact,
+            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "leak-check": cmd_leak_check, "impact": cmd_impact,
             "closure": cmd_closure}[a.cmd](P, a)
 
 

@@ -10,6 +10,7 @@ import json
 
 import diagram_svg
 import lit
+import prose
 
 e = H.escape
 
@@ -217,7 +218,7 @@ def chips(title, facet, values, labels=None):
     return f'<h4>{e(title)}</h4><div class="row">{row}</div>'
 
 
-def point_head(P, pid):
+def point_head(P, pid, href=None):
     """The point itself, and what cuts against the statements it leans on."""
     pt = P.points[pid]
     says = [c for c in lit.point_claims(P, pid) if c in P.claims]
@@ -229,10 +230,11 @@ def point_head(P, pid):
     for cid in pt.get("against", []) or []:
         if cid in P.claims and cid not in others:
             others.append(cid)
-    head = (f'<div class="point"><div class="say">{e(pt.secs.get("言いたいこと") or pt.secs.get("Point"))}</div>'
-            + (f'<div class="why">{e(pt.secs.get("なぜそう言えるか") or "")}</div>'
+    head = (f'<div class="point"><div class="say">{prose.html(P, pt.secs.get("言いたいこと") or pt.secs.get("Point"), set(P.claims), href=href)}</div>'
+            + (f'<div class="why">{prose.html(P, pt.secs.get("なぜそう言えるか"), set(P.claims), href=href)}</div>'
                if pt.secs.get("なぜそう言えるか") else "")
-            + (f'<p class="note">{e(pt.secs.get("注") or "")}</p>' if pt.secs.get("注") else "")
+            + (f'<div class="why note">{prose.html(P, pt.secs.get("注"), set(P.claims), href=href)}</div>'
+               if pt.secs.get("注") else "")
             + f'<p class="note"><code>{e(pid)}</code>　引いた文 {len(says)} 件。'
               '一段ずつ、その点に寄った図といっしょに読む。</p></div>')
     if recs or others:

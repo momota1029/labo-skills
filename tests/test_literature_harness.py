@@ -1468,5 +1468,118 @@ class PointTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in pages), ["point-pt-a.html", "walk.html"])
 
 
+TERM = """---
+id: tm-suba
+kind: term
+title: SUBA
+aliases: [substrate-a]
+sources: [src-paper-a]
+---
+## 説明
+KINA がリン酸を付ける相手の蛋白。付くか付かないかで下流の読み出しが変わる。
+
+## もっと言うと
+同じ相手に別のキナーゼも付けるので、どのキナーゼの話かは濃度と対照で決まる。
+"""
+
+
+class TermTests(unittest.TestCase):
+    """用語: a word the reader may not have is explained once, in our own words, with where we read it;
+    the reading opens it where it stands and the check notices a word we used without explaining."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def term(self, body=TERM):
+        w(self.r / "pool/terms/tm-suba.md", body)
+
+    def point(self, body):
+        w(self.r / "pool/points/pt-a.md", body)
+
+    def read_point(self, read):
+        self.point("---\nid: pt-a\nkind: point\nsections:\n- id: s1\n  title: ひとつ\n"
+                   "  main: [cl-down]\n  read:\n" + read + "---\n\n## 言いたいこと\n"
+                   "compound-q は相手のリン酸化を落とす。\n")
+
+    def test_a_term_is_explained_in_our_own_words_with_where_we_read_it(self):
+        self.term("---\nid: tm-suba\nkind: term\ntitle: SUBA\n---\n\n## 注\nあとで書く。\n")
+        got = [(c[0], c[1]) for c in codes(self.r)]
+        self.assertIn(("ERR", "TERM-TEXT"), got)              # no ## 説明
+        self.assertIn(("WARN", "TERM-SOURCE"), got)           # and no record of where we read it
+        self.term(TERM.replace("sources: [src-paper-a]", "sources: [src-nope]"))
+        self.assertIn(("ERR", "TERM-SOURCE", "tm-suba"), codes(self.r))
+        self.term()
+        self.assertEqual([c for c in codes(self.r) if c[1].startswith("TERM-")], [])
+
+    def test_a_word_we_use_is_either_explained_or_flagged(self):
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は SUBA のリン酸化を落とす。\n")
+        self.assertIn(("WARN", "TERM-UNDEFINED", "pt-a"), codes(self.r))
+        self.term()
+        got = codes(self.r)
+        self.assertNotIn(("WARN", "TERM-UNDEFINED", "pt-a"), got)
+        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), got)   # the card exists but is never opened
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は [[tm-suba|SUBA]] のリン酸化を落とす。\n")
+        self.assertEqual([c for c in codes(self.r) if c[1].startswith("TERM-")], [])
+        cfg = self.r / "harness.toml"
+        cfg.write_text(cfg.read_text() + "\n[reader]\nrequire_terms = false\n")
+        self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
+                   "compound-q は SUBA のリン酸化を落とす。\n")
+        self.assertEqual([c for c in codes(self.r) if c[1].startswith("TERM-UN")], [])
+
+    def test_the_reading_is_our_text_with_the_statements_and_figures_inside_it(self):
+        import reader_html
+        self.term()
+        self.read_point("  - text: まず [[tm-suba|SUBA]] がどういうものかを言う。\n"
+                        "  - text: 下の図は、その相手と読み出しだけを並べたもの。\n"
+                        "  - {diagram: dg-toy}\n"
+                        "  - {claim: cl-down}\n"
+                        "  - text: ここまでが、止まったという話。\n")
+        self.assertEqual([c for c in codes(self.r) if c[1] in ("POINT-READ", "DIAGRAM-UNREAD")], [])
+        html = reader_html.body(L.Project(self.r), "pt-a")
+        self.assertIn("まず", html)
+        self.assertIn("<details class=\"tm\"><summary>SUBA</summary>", html)       # opens where it stands
+        self.assertIn("KINA がリン酸を付ける相手の蛋白", html)
+        self.assertIn('<figure class="dgb" id="dg-dg-toy"', html)
+        self.assertLess(html.index("まず"), html.index("figure class=\"dgb\""))
+        self.assertLess(html.index("figure class=\"dgb\""), html.index('id="key-cl-down"'))
+        app_d = html[html.index("付録 D"):]
+        self.assertIn("もっと言うと", app_d)                                        # the long form, once
+        self.assertIn("src-paper-a", app_d)
+
+    def test_the_reading_says_what_it_shows_and_shows_what_it_says(self):
+        self.term()
+        self.read_point("  - {diagram: dg-toy}\n  - {claim: cl-down}\n")
+        self.assertIn(("WARN", "DIAGRAM-UNREAD", "pt-a"), codes(self.r))      # a figure with no reading
+        self.read_point("  - text: 図を読む文。\n  - {diagram: dg-none}\n")
+        got = codes(self.r)
+        self.assertIn(("ERR", "POINT-READ", "pt-a"), got)                     # no such figure
+        self.assertIn(("WARN", "POINT-READ", "pt-a"), got)                    # cl-down never placed
+        self.read_point("  - text: 文。\n  - {claim: cl-other}\n  - {claim: cl-down}\n")
+        self.assertIn(("ERR", "POINT-READ", "pt-a"), codes(self.r))           # not a statement of this section
+        self.read_point("  - text: 50 µM で落ちると書いてしまう。\n  - {claim: cl-down}\n")
+        self.assertIn(("WARN", "POINT-NEW-FACT", "pt-a"), codes(self.r))
+        self.read_point("  - text: 落ちると書く。\n  - {claim: cl-down}\n")
+        self.assertEqual([c for c in codes(self.r) if c[1] in ("POINT-READ", "POINT-NEW-FACT")], [])
+
+    def test_the_glue_of_a_route_opens_terms_too(self):
+        import read_html
+        self.term()
+        rf = self.r / "route/atlas/route.yaml"
+        rf.write_text("title: Toy\nsections:\n- {id: s1, items: [cl-down], "
+                      "lead: 'まず [[tm-suba|SUBA]] の話をする。'}\n")
+        html = read_html.body(L.Project(self.r), "atlas")
+        self.assertIn("<details class=\"tm\"><summary>SUBA</summary>", html)
+
+
 if __name__ == "__main__":
     unittest.main()

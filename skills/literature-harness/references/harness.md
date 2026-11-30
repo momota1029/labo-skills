@@ -21,6 +21,7 @@ L bib [--out FILE]              # bibliography from the source cards
 L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
 L html [--route R] [--out DIR]  # local pages
 L read [--route R] [--out DIR]  # the reading page of a route: statements in reading order, with the glue
+L terms                         # the words this project explains, where they are read, and what is still bare
 L read-point [--id PID] [--out DIR]  # the reader of a 言いたいこと: thin main text, then 付録 A–D
 L leak-check --source DIR... [--min-run 12] [--min-chars 30] [--reading-only]  # runs of a source text in our own text
 L impact ID...                  # what cites this record or statement, and whether it was anchored to it as it is now
@@ -57,7 +58,8 @@ pool/markers.yaml     staining or pathway markers (inference chains)
 pool/map.yaml         overview map: nodes, bands, edges with a basis
 pool/vocab.yaml       canonical names and aliases per field
 pool/anchors.yaml     fingerprints each summary, marker, point or route section was written against
-pool/points/*.md      言いたいこと: one line, its sections, and the statements each places
+pool/points/*.md      言いたいこと: one line, its sections, their prose and the statements each places
+pool/terms/*.md       用語: one word explained in our own words, with where we read it
 route/<slug>/route.yaml  sections and items of one question; `lead`/`after` are the glue, `diagram` draws one
 search/<id>.yaml      search ledger, with a local ids file
 coverage/*.yaml       coverage ledger of each paper
@@ -552,7 +554,16 @@ source's licence, depth and terms, and for a gap statement the searches with the
 id: pt-…
 kind: point
 sections:
-- {id: s1, title: …, main: [cl-…, cl-…], also: [cl-…]}   # main: at most [reader].max_main_per_section
+- id: s1
+  title: …
+  main: [cl-…, cl-…]   # key statements: at most [reader].max_main_per_section
+  also: [cl-…]         # the rest; only in 付録 A
+  read:                # the order the reader meets things; without it, the key statements alone
+  - text: |-           # our own words. [[tm-…]] opens a word, [[cl-…]] names a statement
+      …
+  - {diagram: dg-…, refs: [NODE, e-…], title: …}   # a figure of its own; refs crop it
+  - {claim: cl-…}      # a key statement of this section, with its own cropped figure
+  - {term: tm-…}       # a word explained on its own line
 against: [cl-…]        # optional: statements that cut against the point
 ---
 ## 言いたいこと
@@ -565,12 +576,43 @@ optional glue; states no fact the cited statements do not carry.
 optional; needed when a cited statement has records against it.
 ```
 
+Say what a figure shows and what a word means before the statement that needs them: `DIAGRAM-UNREAD`
+flags a figure or statement with no sentence reading it, `POINT-READ` a statement or figure that is not
+this section's and a key statement left unplaced, and `POINT-NEW-FACT` runs per section over the prose as
+the reader sees it (`[[id|書き方]]` leaves only the 書き方).
+
 A statement carries `## 要点` — one sentence on what does the work in it. It is a property of the
 statement, so it is written once; a point only chooses which statements are key.
 
 `L read-point` (or `html`) writes `point-<id>.html`: the main text with one cropped figure per key
 statement, then 付録 A (the map and the detailed reading), 付録 B (said against done, typed, ending with
 everything not 一致), 付録 C (how the sources relate) and 付録 D (sources and terms).
+
+### 用語: words the reader may not have
+
+```yaml
+---
+id: tm-…
+kind: term
+title: ブロモドメイン          # the word as the reader meets it
+aliases: [bromodomain, …]     # other ways it is written
+covers: [BET, BRD3]           # vocabulary entries this card explains
+sources: [src-…, …]           # where we read it: an open database entry or a paper taken in
+---
+## 説明
+two or three sentences: what the thing is, and what it does in this project's story.
+
+## もっと言うと
+optional: the part only some readers want.
+```
+
+`[[tm-id]]` or `[[tm-id|書き方]]` anywhere in our text opens the explanation in place; 付録 D lists the
+same cards with their long form and their source. `TERM-TEXT` (no 説明), `TERM-SOURCE` (no source, or one
+that is neither a source card nor a record), `TERM-TWICE` (two cards claiming one word), `TERM-LINK` (a
+link inside an explanation, which does not open), `TERM-UNDEFINED` (a word of the project's vocabulary
+used with no card) and `TERM-UNLINKED` (a card the reading never opens). `[reader].explain_roles` chooses
+which roles of `pool/vocab.yaml` are watched (all of them by default) and `[reader].require_terms = false`
+turns the last two off. `L terms` lists the cards, where they are read, and the words still without one.
 
 ### Rows of 付録 B
 
