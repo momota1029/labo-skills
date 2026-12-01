@@ -1266,24 +1266,36 @@ def check_routes(P, E):
 
 
 def against_of(P, cid):
-    """What cuts against a statement: the records it lists as against or null, and the statements of the
-    project that contradict it on the same key."""
+    """What cuts against a statement, in two ways only: the records it lists as `against`, and the
+    statements whose records show the opposite direction **under the same key** (the same subject, the
+    same system, the same readout). A record that says nothing changed (`null`) is a limit of the
+    statement, not a counter-example, and a record of a different readout is another fact: neither is
+    listed here (see `null_of`)."""
     c = P.claims.get(cid)
     if c is None:
         return [], []
-    sub = P.schema["subject"]
+    recs = [r for r in c.get("against", []) if r in P.records]
 
-    def items_of(cl):
-        v = (cl.get("scope") or {}).get(sub)
-        return set(v if isinstance(v, list) else ([v] if v else []))
-
-    def dirs_of(i):
-        return {P.records[r].get("direction") for r in (P.deps(i) or []) if r in P.records}
-    recs = [r for r in list(c.get("against", [])) + list(c.get("null", [])) if r in P.records]
-    mine, want = items_of(c), {"up", "down"} - dirs_of(cid)
+    def keyed(cl):
+        out = {}
+        for rid in cl.get("supports", []):
+            r = P.records.get(rid)
+            if r and r.get("direction") in ("up", "down"):
+                out.setdefault(P.key_of(r), set()).add(r["direction"])
+        return out
+    mine = keyed(c)
+    flip = {"up": "down", "down": "up"}
     others = [o for o, v in P.claims.items()
-              if o != cid and v.kind == "claim" and mine & items_of(v) and want & dirs_of(o)]
+              if o != cid and v.kind == "claim"
+              and any(k in mine and {flip[d] for d in ds} & mine[k] and not ds & mine[k]
+                      for k, ds in keyed(v).items())]
     return recs, others
+
+
+def null_of(P, cid):
+    """The records of a statement that found no change: where it stops saying more."""
+    c = P.claims.get(cid)
+    return [r for r in (c.get("null", []) if c else []) if r in P.records]
 
 
 ROW_JA = {"match": "一致", "proxy": "代理", "choice": "選択", "outside": "外"}

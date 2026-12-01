@@ -162,14 +162,27 @@ opening in another section does not count, because it can move), names its subje
 statements do not (`POINT-NEW-FACT`), and is anchored to its statements (`STALE` when one is reworded). A
 point states no number its statements do not carry, does not place a section or statement twice
 (`POINT-TWICE`), names only its own sections in an order (`POINT-ORDER`) and does not hide what cuts against
-it (`POINT-AGAINST`, with the opposing records always in a folded line above the sections).
+it (`POINT-AGAINST`).
 
-**Pages.** `read-point` (or `html`) writes one **通読** per point and three appendices that belong to the
-whole project, each written once:
+**Pages.** `read-point` (or `html`) writes, per point, **the reading alone** (`paper-<id>.html`) and **the
+working page** (`point-<id>.html`), and three appendices that belong to the whole project, each written once.
+`reading.html` lists the points and the sections and opens either, and every named order of a point.
 
-- **通読** (`point-<id>.html`): the point, the optional figure, the sections in order, and at the foot
-  what this reading does not say outright — every row of the said-versus-done table that is not 一致,
-  by type, each linking to the statement's own table.
+- **通読だけ** (`paper-<id>.html`): the reading as a paper, in the layout writing-, book- and
+  method-harness share for reading (`labo_tools.reading_page`: serif type, adjustable size and line length,
+  light and dark, contents, comments that carry the card id; a plain copy of the layout if the checkout
+  lacks it). The point is the title, the reason the lead, the sections the sections, a key statement a card
+  with its figure and 要点, and the claim closes with its range (`## 注`), what it does not say outright and
+  what shows the opposite. No tabs, no controls; arrows lead into the appendices, which lead back
+  (`?order=name` and `?sections=a,b` choose the order).
+- **付録つきで読む** (`point-<id>.html`), the working page: the same reading with the tab row, the order
+  selector, ↑↓ and the copy button:
+
+
+
+  the point, the optional figure, the sections in order, and at the foot what this reading does not say
+  outright — every row of the said-versus-done table that is not 一致, by type, each linking to the
+  statement's own table.
 - **付録 A　全体マップ** (`appendix-a.html`): every pathway figure; every item with its marks and the
   record table; every statement with its records, direction, conditions, what it says against what was
   actually done (一致 the same thing / 代理 a stand-in was measured / 選択 the experiment fixed what the
@@ -186,8 +199,9 @@ whole project, each written once:
   depth and where the terms were read — then the relations as a figure (the same data, citation,
   contradiction, the same compound or system, the same references) and a compound × paper table.
 
-A reading opens an appendix with `?p=<point>`, and the appendix colours what that reading used and can show
-only that. The tab row (通読 | 付録 A | 付録 B | 付録 C) is on every page. `walk.html` is the workbench for
+A reading opens an appendix with `?p=<point>`, and the appendix colours what that reading used, can show
+only that and links back to the reading alone. The tab row (通読 | 付録 A | 付録 B | 付録 C) is on the working
+page and the appendices. `walk.html` is the workbench for
 finding a point: pick a target, a compound, a direction, a system or a mark, reorder, and when a
 combination reads well, turn it into a point card.
 

@@ -1448,7 +1448,8 @@ class PointTests(unittest.TestCase):
         P = L.Project(self.r)
         pages = reader_html.build(P, self.r / "out")
         self.assertEqual(sorted(x.name for x in pages),
-                         ["appendix-a.html", "appendix-b.html", "appendix-c.html", "point-pt-a.html", "reading.html"])
+                         ["appendix-a.html", "appendix-b.html", "appendix-c.html", "paper-pt-a.html", "point-pt-a.html",
+                          "reading.html"])
         read = (self.r / "out/point-pt-a.html").read_text()
         self.assertIn("要点：細胞株が二つ", read)
         self.assertIn('class="view-nav"', read)                      # the row of views
@@ -1904,6 +1905,88 @@ class SectionTests(unittest.TestCase):
         P = L.Project(self.r)
         edges = reader_html.source_edges(P, {"src-paper-a", "src-paper-b"})
         self.assertIn(("src-paper-a", "src-paper-b", "引用", "A cites B"), edges)
+
+
+class PaperViewTests(unittest.TestCase):
+    """通読だけ: the reading as a paper, in the layout the other harnesses share; and what counts as
+    something that shows the opposite (and what does not)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        w(self.r / "pool/terms/tm-suba.md", TERM)
+        w(self.r / "pool/sections/sec-a.md", SEC_A)
+        w(self.r / "pool/sections/sec-b.md", SEC_B)
+        w(self.r / "pool/points/pt-a.md", "---\nid: pt-a\nkind: point\nsections: [sec-a, sec-b]\norders:\n  短く: [sec-a]\n---\n\n"
+          "## 言いたいこと\ncompound-q は [[tm-suba|SUBA]] のリン酸化を落とす。\n\n## なぜそう言えるか\n二つの細胞株で見えた。\n\n"
+          "## 注\nこの二つの細胞株での話。\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_paper_is_the_reading_alone(self):
+        import paper_html
+        P = L.Project(self.r)
+        html = paper_html.page(P, "pt-a")
+        self.assertIn("<h1>", html)
+        self.assertIn("compound-q は", html.split("<h1>")[1].split("</h1>")[0])      # the point is the title
+        self.assertIn('<nav id="toc">', html)                                     # a contents list…
+        self.assertNotIn('class="view-nav"', html)                                 # …and no tabs or controls
+        self.assertNotIn('id="ord"', html)
+        self.assertIn('class="card key"', html)                                    # a key statement is a card
+        self.assertIn('id="key-cl-down"', html)
+        self.assertIn("要点：細胞株が二つ", html)
+        for tail in ("この言い分の範囲", "言い切れていないこと", "この言い分と食い違う結果"):
+            self.assertIn(tail, html)                                               # the claim ends with its limits
+        self.assertIn("逆の向きを示した記録は、この調べものにはない", html)            # said plainly when there are none
+        self.assertIn('appendix-a.html?p=pt-a#a-cl-down', html)                    # a way into the appendix…
+        self.assertIn('href="point-pt-a.html"', html)                              # …and to the working page
+        self.assertIn('paper-pt-a.html?order=短く', html)                           # and to another order
+        self.assertIn('"短く": ["sec-a"]', html)
+
+    def test_the_list_opens_the_reading_alone_by_order(self):
+        import reader_html
+        P = L.Project(self.r)
+        idx = reader_html.reading_index(P)
+        self.assertIn("通読だけ読む", idx)
+        self.assertIn('paper-pt-a.html"', idx)
+        self.assertIn("paper-pt-a.html?order=短く", idx)
+        self.assertIn('point-pt-a.html"', idx)                                     # the working view stays one click away
+
+    def test_the_appendix_leads_back_to_the_paper(self):
+        import reader_html
+        P = L.Project(self.r)
+        reader_html.build(P, self.r / "out")
+        a = (self.r / "out/appendix-a.html").read_text()
+        self.assertIn('href="paper-pt-a.html#key-cl-down"', a)                     # where a statement is read
+        self.assertIn("通読だけで読む", a)
+
+    def test_only_a_real_counter_example_shows_the_opposite(self):
+        # a record that found no change is a limit, not a counter-example
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text().replace("supports: [a-1, b-1]", 'supports: [a-1, b-1]\n"null": [b-1]'))
+        P = L.Project(self.r)
+        self.assertEqual(L.against_of(P, "cl-down"), ([], []))
+        self.assertEqual(L.null_of(P, "cl-down"), ["b-1"])
+        # the opposite direction for another readout is another fact
+        def add(rs):
+            rs.append(record("c-1", "src-paper-a", direction="up", readout="another-readout"))
+            rs.append(record("c-2", "src-paper-a", direction="up"))              # same subject, system and readout as a-1
+        edit_records(self.r, add)
+        cov = self.r / "coverage/paper-a.yaml"
+        cov.write_text(cov.read_text() + "'Fig. 9': {records: [c-1, c-2], fp: ffff6666}\n")
+        w(self.r / "pool/claims/cl-other.md", "---\nid: cl-other\nkind: claim\nscope: {system: [cell-line-x]}\n"
+          "supports: [c-1]\n---\n\n## 文\n別の読み出しは上がる。\n")
+        w(self.r / "pool/claims/cl-up.md", "---\nid: cl-up\nkind: claim\nscope: {system: [cell-line-x]}\n"
+          "supports: [c-2]\n---\n\n## 文\n同じ読み出しが上がる。\n")
+        P = L.Project(self.r)
+        recs, others = L.against_of(P, "cl-down")
+        self.assertIn("cl-up", others)                                              # same key, opposite direction
+        self.assertNotIn("cl-other", others)                                        # another readout does not count
 
 
 if __name__ == "__main__":

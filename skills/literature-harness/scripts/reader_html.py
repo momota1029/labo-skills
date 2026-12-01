@@ -265,7 +265,7 @@ def use_links(P, U, cid):
             sid, main = u["place"][cid]
             anchor = f"key-{cid}" if main else f"sec-{sid}"
             title = shown((P.points[pid].secs.get("言いたいこと") or pid).strip().splitlines()[0]).split("。")[0]
-            out.append(f'<a href="point-{e(pid)}.html#{e(anchor)}">{e(title[:30])}</a>')
+            out.append(f'<a href="paper-{e(pid)}.html#{e(anchor)}">{e(title[:30])}</a>')
     return out
 
 
@@ -284,14 +284,15 @@ def key_block(P, cid, steps, pid):
             + f'<div class="go"><a href="appendix-a.html?p={e(pid)}#a-{e(cid)}">付録 A で記録と対応を見る</a></div></div>')
 
 
-def read_block(P, s, steps, pid, mains):
+def read_block(P, s, steps, pid, mains, block=None):
     """A section read in the order it was written: our text, the statements where they are needed, and
     the figures we have just put into words."""
     def href(i):
         return f"#key-{i}" if i in mains else f"appendix-a.html?p={pid}#a-{i}"
+    block = block or key_block
     out = []
     if not s["read"]:                    # a section that only lists its statements shows the key ones
-        out += [key_block(P, c, steps, pid) for c in s["main"] if c in P.claims]
+        out += [block(P, c, steps, pid) for c in s["main"] if c in P.claims]
     for it in s["read"]:
         if it.get("text"):
             out.append(prose.html(P, it["text"], set(P.claims), href=href))
@@ -300,13 +301,16 @@ def read_block(P, s, steps, pid, mains):
         if it.get("term") and it["term"] in P.terms:
             out.append(f'<p class="pr">{prose.term_html(P, it["term"])}</p>')
         if it.get("claim") and it["claim"] in P.claims:
-            out.append(key_block(P, it["claim"], steps, pid))
+            out.append(block(P, it["claim"], steps, pid))
     if s.get("note"):
         out.append(f'<div class="why note">{prose.html(P, s["note"], set(P.claims), href=href)}</div>')
     return "".join(out)
 
 
-def against_block(P, pid, says, href):
+def against_items(P, pid, says):
+    """What shows the opposite of this reading's statements under the same conditions: records the
+    statements list as against, and statements whose records point the other way for the same subject,
+    system and readout. Returns (count, list items)."""
     pt = P.points[pid]
     recs, others = [], []
     for cid in says:
@@ -316,21 +320,30 @@ def against_block(P, pid, says, href):
     for cid in pt.get("against", []) or []:
         if cid in P.claims and cid not in others:
             others.append(cid)
-    if not (recs or others):
-        return ""
     dl = P.schema.get("direction_labels") or {}
     bits = "".join(
-        f'<li><b>逆の記録</b> {e(P.records[r].get("src"))} / {e(P.records[r].get("loc"))}'
-        f'（向き：{e(dl.get(P.records[r].get("direction"), P.records[r].get("direction")))}）'
-        f' <code class="note">{e(r)}</code></li>' for r in dict.fromkeys(recs))
+        f'<li>{e(src_label(P, P.records[r].get("src")))}（{e(P.records[r].get("loc"))}）：'
+        f'{e(dl.get(P.records[r].get("direction"), P.records[r].get("direction")))}'
+        f'（{e(str(P.records[r].get("value_text") or "")[:90])}） <code class="note">{e(r)}</code></li>'
+        for r in dict.fromkeys(recs))
     rest = list(dict.fromkeys(others))
-    bits += "".join(f'<li><b>逆を言う文</b> {e(P.claims[o].secs.get("文") or o)} '
+    bits += "".join(f'<li>{e(P.claims[o].secs.get("文") or o)} '
                     f'<a class="note" href="appendix-a.html?p={e(pid)}#a-{e(o)}">{e(o)}</a></li>' for o in rest[:8])
     if len(rest) > 8:
         bits += f'<li class="note">ほか {len(rest) - 8} 件</li>'
-    n = len(set(recs)) + len(set(others))
-    return (f'<details class="against"><summary>この言い分に逆らうもの　{n} 件</summary><div><ul>{bits}</ul>'
-            '都合のよい札だけを並べていないか、ここで確かめる。</div></details>')
+    return len(set(recs)) + len(set(others)), bits
+
+
+NO_AGAINST = "同じ条件（同じ対象・系・読み出し）で、逆の向きを示した記録は、この調べものにはない。"
+
+
+def against_block(P, pid, says, href):
+    """For the working page: a folded line above the sections, only when there is something in it."""
+    n, bits = against_items(P, pid, says)
+    if not n:
+        return ""
+    return (f'<details class="against"><summary>この言い分と食い違う結果　{n} 件</summary><div><ul>{bits}</ul>'
+            '同じ条件で逆の向きを示した記録と文。</div></details>')
 
 
 def outside_block(P, pid, says):
@@ -425,7 +438,8 @@ def reading_page(P, pid):
     body = (f'<div class="rdr">{tabs("reading", pid)}'
             f'<div class="point"><div class="say">{say}</div>'
             + (f'<div class="why">{prose.html(P, why, set(P.claims), href=head_href)}</div>' if why else "")
-            + f'<p class="note"><code>{e(pid)}</code>　引いた文 {len(says)} 件・節 {len(secs)} 個</p></div>'
+            + f'<p class="note"><code>{e(pid)}</code>　引いた文 {len(says)} 件・節 {len(secs)} 個　'
+              f'<a href="paper-{e(pid)}.html">通読だけで読む</a></p></div>'
             + against_block(P, pid, says, head_href) + fig_html + bar
             + f'<div id="secs">{"".join(blocks)}</div>' + foot + outside_block(P, pid, says) + "</div>"
             + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>'
@@ -445,7 +459,12 @@ def reading_index(P):
         secs = lit.point_sections(P, pt)
         says = lit.point_claims(P, pid)
         first = (pt.secs.get("言いたいこと") or pid).strip().splitlines()[0]
-        rows.append(f'<li><a href="point-{e(pid)}.html"><b>{e(shown(first))}</b></a>'
+        orders = ["全部"] + list(lit.point_orders(pt))
+        ways = "　".join(
+            f'<a href="paper-{e(pid)}.html' + ("" if k == "全部" else f"?order={e(k)}") + f'">{e(k)}</a>' for k in orders)
+        rows.append(f'<li><b>{e(shown(first))}</b>'
+                    f'<br>通読だけ読む：{ways}　<span class="note">／</span>　'
+                    f'<a href="point-{e(pid)}.html">付録つきで読む</a>'
                     f'<br><span class="note">節 {len(secs)}・引いた文 {len(says)}・<code>{e(pid)}</code></span></li>')
     cards = []
     U = usage(P)
@@ -453,11 +472,11 @@ def reading_index(P):
         used = [pid for pid, u in U.items() if sid in u["sections"]]
         cards.append(f'<li><b>{e(c.get("title") or sid)}</b> <code class="note">{e(sid)}</code>'
                      f'<br><span class="note">使う通読：'
-                     + ("、".join(f'<a href="point-{e(p)}.html#sec-{e(sid)}">{e(p)}</a>' for p in used) or "まだどれにも置かれていない")
+                     + ("、".join(f'<a href="paper-{e(p)}.html#sec-{e(sid)}">{e(p)}</a>' for p in used) or "まだどれにも置かれていない")
                      + "</span></li>")
     return (f"<style>{CSS}</style><div class=\"rdr\">{tabs('reading')}"
-            '<h2>通読</h2><p class="note">言いたいことごとに、それを成り立たせる節を並べて読む。節は単独で読めるので、'
-            '同じ節が別の通読にも置かれる。順は通読のページで入れ替えられる。</p>'
+            '<h2>通読</h2><p class="note">言いたいことごとに、それを成り立たせる節を並べて読む。「通読だけ読む」は論文の形で、'
+            '「付録つきで読む」は付録のタブと節の並べ替えが付く。同じ節が別の通読にも置かれ、順は名前をつけて選べる。</p>'
             f'<ul>{"".join(rows)}</ul><h3 class="sec">節の一覧</h3><ul>{"".join(cards)}</ul></div>')
 
 
@@ -480,7 +499,7 @@ document.querySelectorAll('a.tab').forEach(function(a){
 var n=0;document.querySelectorAll('[data-points]').forEach(function(el){
   if((' '+el.dataset.points+' ').indexOf(' '+p+' ')>=0){el.classList.add('used');n++;}});
 var bar=document.getElementById('usedbar');
-if(bar){bar.hidden=false;bar.innerHTML='<b>'+P.points[p]+'</b> が使ったものに色を付けた（'+n+' 件）　<label><input type="checkbox" id="onlyused"> 使ったものだけ見る</label>';
+if(bar){bar.hidden=false;bar.innerHTML='<b>'+P.points[p]+'</b> が使ったものに色を付けた（'+n+' 件）　<a href="paper-'+p+'.html">通読だけで読む</a>　<label><input type="checkbox" id="onlyused"> 使ったものだけ見る</label>';
   document.getElementById('onlyused').addEventListener('change',function(){document.body.classList.toggle('onlyused',this.checked);});}
 var R=P.refs[p]||{};Object.keys(R).forEach(function(d){
   var box=document.querySelector('.fx[data-dg="'+d+'"]');if(!box)return;box.classList.add('hl');
@@ -546,12 +565,16 @@ def claim_entry(P, cid, U):
     scope = "、".join(f"{k}={v if not isinstance(v, list) else '・'.join(map(str, v))}"
                      for k, v in (c.get("scope") or {}).items())
     recs, others = lit.against_of(P, cid)
+    nulls = lit.null_of(P, cid)
     against = ""
     if recs or others:
-        against = ('<p class="note"><b class="bad">逆らうもの</b>：'
+        against = ('<p class="note"><b class="bad">食い違う結果</b>：'
                    + "、".join(f"<code>{e(r)}</code>" for r in recs)
                    + ("、" if recs and others else "")
                    + "、".join(f'<a href="#a-{e(o)}">{e(o)}</a>' for o in others) + "</p>")
+    if nulls:
+        against += ('<p class="note"><b>変わらなかった結果</b>（この文が言い切れる範囲の端）：'
+                    + "、".join(f"<code>{e(r)}</code>" for r in nulls) + "</p>")
     uses = use_links(P, U, cid)
     return (f'<div class="ent" id="a-{e(cid)}" data-points="{e(points_attr(U, "place", cid))}">'
             f'<div class="txt">{e(c.secs.get("文") or c.secs.get("Statement") or cid)}</div>'
@@ -812,6 +835,8 @@ def build(P, out, only=None):
             continue
         first = shown((pt.secs.get("言いたいこと") or pid).strip().splitlines()[0])
         write(f"point-{pid}.html", first[:40], body(P, pid))
+    import paper_html
+    pages += paper_html.build(P, out, only)
     write("reading.html", "通読", reading_index(P))
     write(FILES["a"], "付録 A 全体マップ", appendix_page(P, "a", appendix_a(P, U), U))
     write(FILES["b"], "付録 B 前提知識", appendix_page(P, "b", appendix_b(P, U), U))

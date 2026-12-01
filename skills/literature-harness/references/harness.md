@@ -604,7 +604,9 @@ the reader sees it (`[[id|書き方]]` leaves only the 書き方). A section sta
 A statement carries `## 要点` — one sentence on what does the work in it. It is a property of the
 statement, so it is written once; a section only chooses which statements are key.
 
-`L read-point [--id PID]` (or `html`) writes `point-<id>.html` for each point, `reading.html` (the list of
+`L read-point [--id PID]` (or `html`) writes `paper-<id>.html` (the reading alone, in the shared reading
+layout, ending with the range, what is not said outright and what shows the opposite) and `point-<id>.html`
+(the working page with the tab row and the order controls) for each point, `reading.html` (the list of
 points and of sections with who uses them) and three appendices shared by the whole project:
 `appendix-a.html` (全体マップ: every pathway figure, every item, every statement with records and the
 said-versus-done table, what is not yet said), `appendix-b.html` (前提知識: every term card, rung by rung
@@ -617,6 +619,10 @@ and `?sections=a,b` open a reading in a given order.
 `L terms` lists the words; `check` adds `SOURCE-SUMMARY` (a paper or database with no `## この資料は`),
 `TERM-UNDEFINED` over statements and source summaries as well as readings, and `REL` for relations, where
 `type: cites` is allowed.
+
+`against_of` is narrow on purpose: the records a statement lists under `against`, and the statements whose
+records show the opposite direction under the same key (the key roles of `[schema]`: subject, system,
+readout). `null` records are the statement's limits (`null_of`), listed beside it in 付録 A, not against it.
 
 ### Rows of 付録 A: said against done
 
