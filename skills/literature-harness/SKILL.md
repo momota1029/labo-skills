@@ -192,6 +192,19 @@ never opens is `TERM-UNLINKED` (`[reader].explain_roles` chooses which roles' vo
 `[reader].require_terms = false` turns both off). `terms` lists the cards, where they are read and the
 words still without one.
 
+### Writing the way the field writes
+
+A project may keep a corpus of prose by the community it writes for — openly licensed, read once,
+kept outside every Git — and a **言い方の表** (`pool/wording.yaml`, `[reader].wording`) derived from it.
+The table names the corpus with its licence, terms URL and date checked (`WORDING-CORPUS` if any of
+that is missing), lists `avoid` entries (a word of ours, what the field says instead, and the counts on
+both sides that justify it) and `prefer` (the field's frames, for writing, not checked). `check` warns
+`WORDING` wherever our reading text uses a word the table tells us to avoid. `wording` builds the
+proposal: words we lean on that the corpus never uses, and frequent frames of the corpus we never use —
+a person decides what enters the table. Nothing of the corpus is copied into the project: only counts,
+one locator and our own reason. Run `leak-check --source <corpus>` as well, so that writing like the
+field does not become writing its sentences.
+
 ## The reading route and keeping the text our own
 
 A project's statements become a text a person reads through `route/<slug>/route.yaml`: sections that place

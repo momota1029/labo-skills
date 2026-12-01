@@ -21,6 +21,7 @@ L bib [--out FILE]              # bibliography from the source cards
 L items-import FILE [--type T] [--src SRC]   # names, one per line or R's printed vector
 L html [--route R] [--out DIR]  # local pages
 L read [--route R] [--out DIR]  # the reading page of a route: statements in reading order, with the glue
+L wording [--limit 40]          # what the field writes that we do not, and what we write that it never does
 L terms                         # the words this project explains, where they are read, and what is still bare
 L read-point [--id PID] [--out DIR]  # the reader of a 言いたいこと: thin main text, then 付録 A–D
 L leak-check --source DIR... [--min-run 12] [--min-chars 30] [--reading-only]  # runs of a source text in our own text
@@ -60,6 +61,7 @@ pool/vocab.yaml       canonical names and aliases per field
 pool/anchors.yaml     fingerprints each summary, marker, point or route section was written against
 pool/points/*.md      言いたいこと: one line, its sections, their prose and the statements each places
 pool/terms/*.md       用語: one word explained in our own words, with where we read it
+pool/wording.yaml     言い方の表: the corpus of the field, what to avoid, what it says instead
 route/<slug>/route.yaml  sections and items of one question; `lead`/`after` are the glue, `diagram` draws one
 search/<id>.yaml      search ledger, with a local ids file
 coverage/*.yaml       coverage ledger of each paper
@@ -613,6 +615,28 @@ link inside an explanation, which does not open), `TERM-UNDEFINED` (a word of th
 used with no card) and `TERM-UNLINKED` (a card the reading never opens). `[reader].explain_roles` chooses
 which roles of `pool/vocab.yaml` are watched (all of them by default) and `[reader].require_terms = false`
 turns the last two off. `L terms` lists the cards, where they are read, and the words still without one.
+
+### 言い方の表: writing the way the field writes
+
+```yaml
+dir: /…/corpus/text          # the corpus itself, outside every Git
+corpus:
+- {id: …, title: …, url: …, license: …, license_url: …, terms_url: …, checked: YYYY-MM-DD,
+   kept: which part of each text was kept, files: N, note: how it was taken in}
+avoid:
+- {word: 合図, instead: シグナル, corpus: {合図: 0, シグナル: 136}, why: 比喩で言わずそのまま呼ぶ}
+prefer:                       # the field's frames, with their counts; for writing, not checked
+  つなぐ: ["を介して（33）", "を制御する（40）"]
+```
+
+`L wording` compares our reading text (statements, points, their prose, terms, glue) with the corpus
+and prints two lists: words we use at least twice that the corpus never uses, with where we first used
+them, and frames frequent in the corpus that we never use. The table is written by hand from that
+report, so every row carries the counts that justify it. `check` then warns `WORDING` for each place a
+word of `avoid` appears, and `WORDING-CORPUS` when the corpus is recorded without its licence or terms.
+Take a corpus in only under the same rules as any other source, keep the originals outside every Git,
+and run `leak-check --source <corpus dir>` so that writing like the field stays short of writing its
+sentences.
 
 ### Rows of 付録 B
 

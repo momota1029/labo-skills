@@ -1544,6 +1544,8 @@ def check(P):
     check_relations(P, E)
     check_diagrams(P, E)
     check_terms(P, E)
+    import wording
+    wording.check_wording(P, E)
     check_highlights(P, E)
     check_routes(P, E)
     check_points(P, E)
@@ -2336,6 +2338,22 @@ def cmd_read(P, a):
     return 0
 
 
+def cmd_wording(P, a):
+    """What the field writes that we do not, and what we write that it never does."""
+    import wording
+    r = wording.report(P, limit=a.limit)
+    if r is None:
+        print("言い方の表に corpus の dir がない（pool/wording.yaml）"); return 1
+    print(f"-- 資料 {r['files']} 本・{r['chars']} 字・語 {r['words']} 種")
+    print("## 分野が使わない、こちらの語（使った回数・最初の場所）")
+    for w, c, where in r["unknown"]:
+        print(f"  {w:14} {c:3}  {where}")
+    print("## 分野が使う言い方で、こちらに無いもの（分野での回数）")
+    for f, c in r["theirs"]:
+        print(f"  {f:16} {c:4}")
+    return 0
+
+
 def cmd_terms(P, a):
     """The words this project explains, and where they are read."""
     words = term_words(P)
@@ -2417,6 +2435,7 @@ def main(argv=None):
     s = sub.add_parser("read"); s.add_argument("--route"); s.add_argument("--out")
     s = sub.add_parser("read-point"); s.add_argument("--id"); s.add_argument("--out")
     s = sub.add_parser("terms")
+    s = sub.add_parser("wording"); s.add_argument("--limit", type=int, default=40)
     s = sub.add_parser("leak-check"); s.add_argument("--source", nargs="*")
     s.add_argument("--min-run", type=int, default=12); s.add_argument("--min-chars", type=int, default=30)
     s.add_argument("--limit", type=int, default=40); s.add_argument("--reading-only", action="store_true")
@@ -2431,7 +2450,7 @@ def main(argv=None):
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
-            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "leak-check": cmd_leak_check, "impact": cmd_impact,
+            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "leak-check": cmd_leak_check, "impact": cmd_impact,
             "closure": cmd_closure}[a.cmd](P, a)
 
 

@@ -1547,7 +1547,8 @@ class TermTests(unittest.TestCase):
         self.assertEqual([c for c in codes(self.r) if c[1] in ("POINT-READ", "DIAGRAM-UNREAD")], [])
         html = reader_html.body(L.Project(self.r), "pt-a")
         self.assertIn("まず", html)
-        self.assertIn("<details class=\"tm\"><summary>SUBA</summary>", html)       # opens where it stands
+        self.assertIn('<label for="tmk', html)                                    # opens where it stands
+        self.assertRegex(html, r'<span class="tm"><input type="checkbox"[^>]*><label[^>]*>SUBA</label>')
         self.assertIn("KINA がリン酸を付ける相手の蛋白", html)
         self.assertIn('<figure class="dgb" id="dg-dg-toy"', html)
         self.assertLess(html.index("まず"), html.index("figure class=\"dgb\""))
@@ -1578,7 +1579,56 @@ class TermTests(unittest.TestCase):
         rf.write_text("title: Toy\nsections:\n- {id: s1, items: [cl-down], "
                       "lead: 'まず [[tm-suba|SUBA]] の話をする。'}\n")
         html = read_html.body(L.Project(self.r), "atlas")
-        self.assertIn("<details class=\"tm\"><summary>SUBA</summary>", html)
+        self.assertRegex(html, r'<span class="tm"><input type="checkbox"[^>]*><label[^>]*>SUBA</label>')
+
+
+class WordingTests(unittest.TestCase):
+    """言い方の表: a corpus of the field's own prose says which of our words it never uses; the table
+    written from that comparison warns us where we wrote them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        self.corpus = Path(os.path.realpath(self.tmp.name)) / "corpus"
+        self.corpus.mkdir()
+        for i, t in enumerate([
+            "KINA はシグナル伝達経路の構成因子であり、基質をリン酸化することにより転写を制御する。",
+            "この複合体は標的のタンパク質を認識して結合し、下流のシグナルを活性化する機構をもつ。",
+            "選択的阻害剤を用いて経路を阻害すると、分化は濃度に依存して抑制されることが示された。"]):
+            w(self.corpus / f"c{i}.txt", "# 出典\n\n" + t + "\n")
+        w(self.r / "pool/terms/tm-suba.md", TERM)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ledger(self, body):
+        w(self.r / "pool/wording.yaml", f"dir: {self.corpus}\n" + body)
+
+    def test_the_report_finds_our_words_the_field_never_uses(self):
+        import wording
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 注\nこの合図は蛋白の合図であり、合図の相手は二つある。\n")
+        self.ledger("corpus: []\navoid: []\n")
+        rep = wording.report(L.Project(self.r), min_ours=2)
+        got = {w for w, _c, _i in rep["unknown"]}
+        self.assertIn("合図", got)                                   # we lean on it, the corpus never uses it
+        self.assertNotIn("シグナル", got)                             # the corpus does use this one
+        self.assertIn("を制御する", dict(rep["theirs"]))              # a frame of theirs we never write
+
+    def test_the_table_warns_where_we_wrote_the_word(self):
+        self.ledger("corpus: []\navoid:\n- {word: 合図, instead: シグナル, corpus: {合図: 0}, why: 比喩を避ける}\n")
+        got = [c for c in codes(self.r) if c[1] == "WORDING"]
+        self.assertEqual(got, [])
+        f = self.r / "pool/terms/tm-suba.md"
+        f.write_text(f.read_text().replace("相手の蛋白", "相手の合図"))
+        self.assertIn(("WARN", "WORDING", "tm-suba"), codes(self.r))
+
+    def test_a_corpus_without_its_licence_is_an_error(self):
+        self.ledger("corpus:\n- {id: c, title: とある資料, url: https://example.org/}\navoid: []\n")
+        self.assertIn(("ERR", "WORDING-CORPUS", "c"), codes(self.r))
+        self.ledger("corpus:\n- {id: c, title: とある資料, url: https://example.org/, license: CC BY 4.0,"
+                    " terms_url: https://example.org/terms, checked: 2026-12-01}\navoid: []\n")
+        self.assertEqual([c for c in codes(self.r) if c[1] == "WORDING-CORPUS"], [])
 
 
 if __name__ == "__main__":
