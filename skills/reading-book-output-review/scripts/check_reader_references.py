@@ -8,9 +8,6 @@ import json
 from pathlib import Path
 import re
 
-from pypdf import PdfReader
-
-
 class Reader(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -49,6 +46,8 @@ def require(condition, message):
 
 
 def inspect(directory):
+    from pypdf import PdfReader
+
     labels = json.loads((directory / "reference-labels.json").read_text(encoding="utf-8"))
     registrations = json.loads((directory / "index-registrations.json").read_text(encoding="utf-8"))
     pdf = PdfReader(directory / "main.pdf")
@@ -146,5 +145,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         print(json.dumps(inspect(args.build), ensure_ascii=False, indent=2))
-    except (KeyError, ValueError, OSError) as exc:
+    except ImportError as exc:
+        parser.exit(2, f"Reference check needs a Python environment with pypdf: {exc}\n")
+    except OSError as exc:
+        parser.exit(2, f"Reference check input unavailable: {exc}\n")
+    except (KeyError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")

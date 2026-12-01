@@ -14,6 +14,7 @@ FREEZE = "freeze.json"
 ASSIGNMENT = "review-assignment.json"
 MANIFEST = "manifest.json"
 RECEIPT = "review-receipt.json"
+READY = "READY.json"
 CLEAN_PASS = re.compile(r"RESULT: pass CHECKED: ([a-z0-9,-]+) FINDINGS: none")
 
 
@@ -97,32 +98,79 @@ def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
+def _ready_math(case: Path, freeze_hash: str) -> tuple[dict, dict, str]:
+    ready = _object(_inside(case, READY))
+    if ready.get("state") != "READY_REVIEW":
+        raise BookError("READY.json must name a prepared math review")
+    if ready.get("freeze_sha256") != freeze_hash:
+        raise BookError("READY.json freeze SHA-256 differs from the current freeze")
+    math = ready.get("math")
+    if type(math) is int:
+        math = {"scope": math, "manifest": ready.get("math_manifest"), "request": ready.get("math_request")}
+    if not isinstance(math, dict):
+        raise BookError("READY.json must name a prepared math review")
+    if not isinstance(math.get("manifest"), str):
+        raise BookError("READY.json must name one math manifest")
+    manifest = Path(math["manifest"])
+    if manifest.is_absolute():
+        try:
+            manifest = manifest.relative_to(case)
+        except ValueError as error:
+            raise BookError("READY.json math manifest must be in this case") from error
+    if len(manifest.parts) != 3 or manifest.parts[0] != "input" or manifest.name != MANIFEST:
+        raise BookError("READY.json must name input/packet-NN/manifest.json")
+    return ready, math, manifest.parts[1]
+
+
 def prepare(case: Path, packet: str, report: str, producer: str | None, reviewer: str,
-            next_request: Path | None) -> dict:
+            next_request: Path | None, *, from_ready: bool = False) -> dict:
     case = case.resolve()
-    if not producer or not reviewer or producer == reviewer or any(c.isspace() for c in producer + reviewer):
+    freeze_hash = _sha(_inside(case, FREEZE))
+    ready = None
+    if from_ready:
+        ready, ready_math, packet = _ready_math(case, freeze_hash)
+        recorded_producer = ready.get("producer")
+        if recorded_producer and producer and recorded_producer != producer:
+            raise BookError("producer differs from READY.json")
+        producer = producer or recorded_producer
+        request = ready_math.get("request")
+        if not isinstance(request, str) or not request:
+            raise BookError("READY.json must name the current math review request")
+        if next_request and (case / request).resolve() == next_request.resolve():
+            raise BookError("the next request is the current math review request; choose the following unit")
+    if (not isinstance(producer, str) or not producer or not reviewer or producer == reviewer
+            or any(c.isspace() for c in producer + reviewer)):
         raise BookError("use distinct, nonempty producer and reviewer run IDs from the host")
     if Path(report).parts[:1] != ("result",) or Path(report).suffix != ".md":
         raise BookError("report must be a Markdown path under result/")
     report_path = _inside(case, report)
-    if report_path.exists():
-        raise BookError("prepare the assignment before the review report exists")
     if next_request is not None and not next_request.is_file():
         raise BookError(f"next request not found: {next_request}")
-    freeze_hash = _sha(_inside(case, FREEZE))
-    inspect_case(case, packet)
+    full, _ = inspect_case(case, packet)
+    if ready is not None:
+        advertised = ready_math.get("scope")
+        expected = len(full) if type(advertised) is int else {cid: entry["fp"] for cid, entry in full.items()}
+        if advertised != expected:
+            raise BookError("READY.json math scope differs from the complete frozen packet")
+        if ready.get("route") != _object(case / SCOPE)["route"]:
+            raise BookError("READY.json route differs from the frozen scope")
     if _sha(case / FREEZE) != freeze_hash:
         raise BookError("freeze changed while preparing the assignment")
     continuation = {"path": str(next_request), "sha256": _sha(next_request)} if next_request else None
     data = {"version": 1, "packet": packet, "freeze": freeze_hash, "report": report,
             "producer": producer, "reviewer": reviewer, "next_request": continuation}
     path = _inside(case, ASSIGNMENT)
-    try:
-        with path.open("x", encoding="utf-8") as file:
-            file.write(_json(data))
-    except FileExistsError as exc:
-        raise BookError("already assigned; use the existing assignment or a new case") from exc
-    return {"action": "DISPATCH", "reviewer": reviewer, "assignment": str(path)}
+    with book_lock(case):
+        if path.exists():
+            if _object(path) != data:
+                raise BookError("already assigned; use the existing assignment or a new case")
+            action = "PREPARED"
+        else:
+            if report_path.exists():
+                raise BookError("prepare the assignment before the review report exists")
+            atomic_text(path, _json(data))
+            action = "DISPATCH"
+    return {"action": action, "reviewer": reviewer, "assignment": str(path), "cards": len(full)}
 
 
 def _matches(frozen, live) -> bool:

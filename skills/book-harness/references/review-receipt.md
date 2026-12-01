@@ -1,6 +1,6 @@
 # Accepting a complete independent math review
 
-Use this opt-in receipt for a handoff case whose full mathematical scope is listed in a single frozen packet.
+Use this receipt as the standard intake for a handoff case whose full mathematical review scope is listed in a single frozen packet.
 The independent reviewer still checks the mathematics and the scoped use of prerequisites. The harness checks
 the handoff and records a clean result. Findings, partial checks, older case layouts, or changed versions go to
 the usual producer/intake path. The automatic C2 queue keeps its own packet contract.
@@ -13,8 +13,11 @@ and list `full_cards` as a map from card ID to `{file, fp, sha256}`. The `file` 
 Copy the full cards, the prerequisite/application cards required by the scope and the comparison cards under
 `canonical/pool/`, retaining their paths. Include them in the freeze. The manifest's math entries must match
 the full scope exactly. Its `context` entries must have frozen copies and remain outside the full scope.
+At the READY_REVIEW boundary, keep the math packet, scope and freeze stable. Save later deltas, repair scopes and receipt notes under separate paths. For a repair with inherited passes, the packet and `full_cards` cover the exact IDs independently reread. The complete scope and carried receipts remain in the case's delta.
 Use the existing case scope to describe different checks for full cards and context. The reviewer reads the
 full cards and checks prerequisite applications and comparisons to the extent called for by that scope.
+Provide the issue, location and evidence needed to reproduce it in the frozen assignment. Keep
+the producer's reasoning, suggested verdict and other review reports in the intake record.
 
 ## One return, one receipt
 
@@ -24,10 +27,20 @@ be different runs, and the reviewer must have an independent context. Use the sa
 other live writes when the project requires one. The optional next request is a prewritten, permitted handoff
 after a clean pass (such as output review or the next production unit). Its bytes are pinned during assignment.
 
+For a production handoff, use the existing `READY.json`: `state: READY_REVIEW`, `route`, `producer`,
+`freeze_sha256`, and `math.manifest`, `math.scope` (the ID-to-fingerprint map), `math.request`. Existing READY
+files with a count can use the same command if the pinned `scope.json` and manifest give the complete matching scope.
+Pass the actual request that follows a
+clean math return, such as independent source review. When READY predates the recorded producer field,
+provide the producer from the host. Cases without READY can use `--producer PRODUCER --packet packet-01`.
+
 ```sh
-labo book review-receipt prepare --case CASE --root BOOK \
-    --producer PRODUCER --reviewer REVIEWER --next-request REQUEST
+labo book review-receipt prepare --from-ready --case CASE --root BOOK \
+    --reviewer REVIEWER --next-request AFTER_PASS_REQUEST
 ```
+
+`DISPATCH` writes the assignment. `PREPARED` reuses the identical assignment. On resumption, reconcile
+that worker's dispatch or completion with the host before doing the next action.
 
 The defaults are `input/packet-01` and `result/math-review.md`. Give the reviewer the case, assignment and
 report path. The reviewer writes the normal report and ends a complete pass with two lines, after the

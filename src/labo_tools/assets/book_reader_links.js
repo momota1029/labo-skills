@@ -11,6 +11,7 @@
   }
 
   function reveal(target) {
+    if (target instanceof HTMLDetailsElement) target.open = true;
     for (let ancestor = target.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
     }

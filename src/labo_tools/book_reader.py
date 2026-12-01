@@ -57,7 +57,7 @@ def _blocks(text: str, link, label_to_id: dict[str, str], math_nodes=()) -> str:
         return f"\x00{len(math) - 1}\x00"
 
     text = INDEX_MACROS.sub("", MATH.sub(hold_math, text))
-    out, lines, items, list_tag = [], [], [], ""
+    out, lines, items, list_tag, start = [], [], [], "", 1
 
     def inline(value):
         value = _plain(value, link, label_to_id)
@@ -71,7 +71,9 @@ def _blocks(text: str, link, label_to_id: dict[str, str], math_nodes=()) -> str:
 
     def flush_list():
         if items:
-            out.append(f"<{list_tag}>" + "".join(f"<li>{inline(item)}</li>" for item in items) + f"</{list_tag}>")
+            start_attr = f' start="{start}"' if list_tag == "ol" and start != 1 else ""
+            out.append(f"<{list_tag}{start_attr}>" + "".join(f"<li>{inline(item)}</li>" for item in items)
+                       + f"</{list_tag}>")
             items.clear()
 
     for line in text.splitlines():
@@ -82,6 +84,8 @@ def _blocks(text: str, link, label_to_id: dict[str, str], math_nodes=()) -> str:
             if tag != list_tag:
                 flush_list()
                 list_tag = tag
+            if not items:
+                start = int(match[1]) if tag == "ol" else 1
             items.append(match[2])
         elif items and line.strip() and line.startswith((" ", "\t")):
             items[-1] += " " + line.strip()
@@ -109,6 +113,8 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
     names = NAMES[language]
     data = book.load_route(route)
     cards = book.cards
+    continuous = data.get("continuous_reader", False)
+    ja = language == "ja"
     sequence = book.sequence(data)
     require_route_dependencies(book, data, sequence)
     entries = [e for e in sequence if e["id"] in cards and cards[e["id"]].kind.startswith(("A", "B"))]
@@ -175,18 +181,80 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
         text = "\n\n".join(equations.rewrite(card, key, emit) for key in keys if card.sections.get(key))
         return _blocks(text, link, labels, marked)
 
+    def credit(card):
+        attribution = card.meta.get("source_attribution")
+        if attribution and card.kind in ("A2", "A3"):
+            label = "出典" if ja else "Source"
+            return f'<p class="cite"><strong>{label}</strong>　{html.escape(str(attribution))}</p>'
+        return ""
+
+    def proof_steps(card):
+        return content(card, (key for key in fields(card) if key in ("steps", "body"))) + credit(card)
+
+    def proof_guide(card):
+        return guidance(card, (key for key in fields(card) if key in ("overview", "pattern")),
+                        identity=f' data-card="{html.escape(card.id)}"')
+
     def proof(card, identity, title):
-        return f'<details class="proof"{identity}><summary>{title}</summary>{content(card, fields(card))}</details>'
+        return (f'{proof_guide(card)}<details class="proof"{identity}><summary>{title}</summary>'
+                f'{proof_steps(card)}</details>')
+
+    def guidance(card, keys, *, identity=""):
+        labels = {key: ja_label if ja else en for key, ja_label, en in card.template.optional}
+        return "".join(f'<div class="book-guidance"{identity}><strong>{labels[key]}</strong>{content(card, (key,))}</div>'
+                       for key in keys if card.sections.get(key))
+
+    def statement(card, *, key=False):
+        env = card_environment(card) or "convention"
+        heading = html.escape(refs.get(card.id, names.get(env, env)))
+        title = str(card.meta.get("title") or "") if env != "convention" else ""
+        label = f'<span class="kname">{heading}</span>'
+        if title:
+            label += f'（{html.escape(title)}）'
+        visible = fields(card) if card.legacy else BODY_FIELDS.get(card.kind, fields(card))
+        identity = _identity(card, seen)
+        css = " book-key" if key else ""
+        parts = [f'<article class="card k-{html.escape(env)}{css}"{identity}><header>{label}</header>',
+                 f'<div class="stmt">{content(card, (field for field in visible if field != "application"))}</div>']
+        if "application" in visible:
+            parts.append(guidance(card, ("application",)))
+        parts.append(credit(card))
+        if card.kind == "A5" and card.sections.get("solution"):
+            parts.append(f'<details class="proof"><summary>{names["solution"]}</summary>'
+                         f'{content(card, ("solution",))}</details>')
+        return parts
 
     toc, body, seen, seen_equations = [], [], set(), set()
+    main_name, detail_name, index_name = (("通読", "付録 A　詳読・証明", "カード索引") if ja else
+                                         ("Reading", "Appendix A · Details and proofs", "Card index"))
+    details, reading_started = [], False
+    proofs_by_claim = {}
+    if continuous:
+        all_key_ids = {item["card"] for section in data["sections"] for item in section["items"]
+                       if item.get("reader_main")}
+        for cid in dict.fromkeys(e["id"] for e in entries):
+            candidate = cards[cid]
+            if candidate.kind == "A3" and (owner := candidate.meta.get("proves")):
+                proofs_by_claim.setdefault(owner, []).append(candidate)
+        body.append('<nav class="book-reader-nav" aria-label="' + ("読書の案内" if ja else "Reading navigation") + '">')
+        if data["sections"] and data["sections"][0]["preface"]:
+            body.append(f'<a href="#book-preface">{"まえがき" if ja else "Preface"}</a>')
+        body.append(f'<a href="#book-reading">{main_name}</a><a href="#book-details">{detail_name}</a>'
+                    f'<a href="#book-card-index">{index_name}</a></nav>')
     for section, group in groupby(entries, key=lambda e: e["section"]):
         view = outline[section]
-        if chapter := view.get("chapter"):
+        current = data["sections"][section] if section < len(data["sections"]) else None
+        preface = continuous and current is not None and current["preface"]
+        if continuous and not preface and not reading_started:
+            body.append(f'<h2 id="book-reading">{main_name}</h2>')
+            toc.append(f'<a class="toc-chapter" href="#book-reading">{main_name}</a>')
+            reading_started = True
+        if (chapter := view.get("chapter")) and not preface and (not continuous or current is not None):
             ordinal = chapter["number"]
             if chapter.get("appendix"):
                 prefix = f"{names['appendix']} {ordinal}"
             else:
-                prefix = f"第{ordinal}章" if language == "ja" else f"Chapter {ordinal}"
+                prefix = f"第{ordinal}章" if ja else f"Chapter {ordinal}"
             heading = chapter["title"]
             title = html.escape(f"{prefix}　{heading}" if heading else prefix)
             target = f"chapter-{chapter['id']}"
@@ -194,60 +262,101 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
             body.append(f'<h2 id="{target}">{title}</h2>')
         heading = view["title"]
         if heading is None:
-            heading = names["appendix"] if view.get("legacy_appendix") else (
-                "補足資料" if language == "ja" else "Supplement")
-        target = view["id"]
-        title = html.escape(f"{view['number']}　{heading}")
-        level = "h3" if data.get("hierarchical") else "h2"
-        css = ' class="toc-section"' if data.get("hierarchical") else ""
-        toc.append(f'<a{css} href="#{target}">{title}</a>')
-        body.append(f'<{level} id="{target}">{title}</{level}>')
+            heading = names["appendix"] if view.get("legacy_appendix") else ("補足資料" if ja else "Supplement")
+        target = "book-preface" if preface else view["id"]
+        title = html.escape(heading if preface else f"{view['number']}　{heading}")
+        level = "h3" if (data.get("hierarchical") or continuous) and not preface else "h2"
+        css = ' class="toc-section"' if data.get("hierarchical") or (continuous and not preface) else ""
+        if not continuous or current is not None:
+            toc.append(f'<a{css} href="#{target}">{title}</a>')
+            body.append(f'<{level} id="{target}">{title}</{level}>')
         items = [cards[e["id"]] for e in group]
+        if continuous:
+            key_ids = {item["card"] for item in (current or {}).get("items", ()) if item.get("reader_main")}
+            supplements = []
+            for index, card in enumerate(items):
+                if card.kind.startswith("B") and current is not None:
+                    keys = fields(card)
+                    identity = _identity(card, seen)
+                    lead = index == 0 and card.kind in ("B1", "B5") and not preface
+                    label = "この節で分かること" if ja else "What this section establishes"
+                    start = f'<strong>{label}</strong>' if lead else ""
+                    css = " reader-section-lead" if lead else ""
+                    body.append(f'<section class="prose{css}"{identity}>{start}{content(card, keys)}</section>')
+                elif card.id in key_ids and card.kind != "A3":
+                    body.extend(statement(card, key=True))
+                    for proof_card in proofs_by_claim.get(card.id, ()):
+                        body.append(proof_guide(proof_card))
+                        label = "詳しい証明（付録 A）" if ja else "Full proof (Appendix A)"
+                        body.append(f'<p class="book-detail-link"><a href="#{html.escape(proof_card.id)}">{label}</a></p>')
+                    body.append("</article>")
+                else:
+                    supplements.append(card)
+            if supplements:
+                appendix = [f'<details class="book-detail-fold" id="detail-{target}"><summary>{title}</summary>']
+                if current is not None:
+                    label = "この節の通読に戻る" if ja else "Return to this section"
+                    body.append(f'<p class="book-detail-link"><a href="#detail-{target}">{detail_name}</a></p>')
+                    appendix.append(f'<p class="book-detail-link"><a href="#{target}">{label}</a></p>')
+                for card in supplements:
+                    if card.kind == "A3":
+                        owner = card.meta.get("proves")
+                        back = " " + link(owner) if owner else ""
+                        identity = _identity(card, seen)
+                        overview = "" if owner in all_key_ids else proof_guide(card)
+                        appendix.append(f'<article class="proof"{identity}><h4>{names["proof"]}{back}</h4>'
+                                        f'{overview}{proof_steps(card)}</article>')
+                    elif card.kind.startswith("B"):
+                        appendix.append(f'<section class="prose"{_identity(card, seen)}>{content(card, fields(card))}</section>')
+                    else:
+                        appendix.extend(statement(card))
+                        appendix.append("</article>")
+                details.extend((*appendix, "</details>"))
+            continue
         index = 0
         while index < len(items):
             card = items[index]
-            ident = _identity(card, seen)
             index += 1
             if card.kind.startswith("B"):
-                body.append(f'<section class="prose"{ident}>{content(card, BODY_FIELDS.get(card.kind, fields(card)) if not card.legacy else fields(card))}</section>')
-                continue
-            if card.kind == "A3":
+                ident = _identity(card, seen)
+                body.append(f'<section class="prose"{ident}>{content(card, fields(card))}</section>')
+            elif card.kind == "A3":
                 owner = str(card.meta.get("proves", ""))
                 title = f'{names["proof"]} {link(owner)}' if owner else names["proof"]
-                body.append(proof(card, ident, title))
-                continue
-            env = card_environment(card) or "convention"
-            heading = html.escape(refs.get(card.id, names.get(env, env)))
-            card_title = str(card.meta.get("title") or "") if env != "convention" else ""
-            label = f'<span class="kname">{heading}</span>'
-            if card_title:
-                label += f'（{html.escape(card_title)}）'
-            article = [f'<article class="card k-{html.escape(env)}"{ident}><header>{label}</header>',
-                       f'<div class="stmt">{content(card, BODY_FIELDS.get(card.kind, fields(card)) if not card.legacy else fields(card))}</div>']
-            if card.kind == "A5" and card.sections.get("solution"):
-                article.append(f'<details class="proof"><summary>{names["solution"]}</summary>'
-                               f'{content(card, ("solution",))}</details>')
-            while index < len(items) and items[index].kind == "A3" and items[index].meta.get("proves") == card.id:
-                following = items[index]
-                article.append(proof(following, _identity(following, seen), names["proof"]))
-                index += 1
-            body.append("".join(article) + "</article>")
+                body.append(proof(card, _identity(card, seen), title))
+            else:
+                body.extend(statement(card))
+                while index < len(items) and items[index].kind == "A3" and items[index].meta.get("proves") == card.id:
+                    following = items[index]
+                    body.append(proof(following, _identity(following, seen), names["proof"]))
+                    index += 1
+                body.append("</article>")
+    if continuous:
+        if not reading_started:
+            body.append(f'<h2 id="book-reading">{main_name}</h2>')
+        toc.append(f'<a class="toc-chapter" href="#book-details">{detail_name}</a>')
+        body.extend((f'<h2 id="book-details">{detail_name}</h2>', *details))
+        toc.append(f'<a class="toc-chapter" href="#book-card-index">{index_name}</a>')
+        body.append(f'<h2 id="book-card-index">{index_name}</h2>')
     def index_term(term):
         # Index metadata uses the same inline TeX notation as the card body.
         value = html.escape(term)
         return re.sub(r"\$([^$]+)\$", lambda m: r"\(" + m[1] + r"\)", value)
 
-    terms, formulas = [], []
+    terms, formulas, patterns = [], [], []
     for cid in dict.fromkeys(e["id"] for e in entries):
+        card = cards[cid]
+        if "pattern" in fields(card) and (pattern := card.sections.get("pattern")):
+            patterns.append((pattern, pattern, cid))
         for key, target_list in (("index", terms), ("formula_index", formulas)):
-            for item in cards[cid].meta.get(key) or []:
+            for item in card.meta.get(key) or []:
                 item = item if isinstance(item, dict) else {"term": item}
                 target = item.get("target") or cid
                 target_list.append((item.get("reading") or item["term"], item["term"], target))
-    ja = language == "ja"
     catalog_title = "定義・定理・演習一覧" if ja else "Definitions, theorems and exercises"
     groups = (
         ("term-index", "用語索引" if ja else "Term index", terms),
+        ("proof-pattern-index", "証明の手筋索引" if ja else "Proof techniques", patterns),
         ("formula-index", "記号・主要式索引" if ja else "Formula index", formulas),
         ("statement-index", catalog_title, [(str(i).zfill(8), cards[cid].meta.get("title") or cid, cid)
             for i, cid in enumerate(dict.fromkeys(e["id"] for e in entries))
@@ -258,7 +367,8 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
     for target, title, items in groups:
         if items:
             toc.append(f'<a href="#{target}">{title}</a>')
-            body.append(f'<h2 id="{target}">{title}</h2><ul class="book-index">')
+            level = "h3" if continuous else "h2"
+            body.append(f'<{level} id="{target}">{title}</{level}><ul class="book-index">')
             for _, term, cid in sorted(items):
                 body.append(f'<li>{index_term(str(term))} {link(cid)}</li>')
             body.append("</ul>")
@@ -268,7 +378,15 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
     style = ("<style>.equation-display{display:block;position:relative;padding-inline-end:3.6em}"
              ".equation-display .equation-number{position:absolute;right:0;top:50%;transform:translateY(-50%)}"
              ".equation-inline .equation-number{font-size:.76em;vertical-align:super;padding-inline-start:.18em}"
-             ".book-index li{margin-block:.3em}</style>")
+             ".book-index li{margin-block:.3em}"
+             ".book-guidance{margin-block:.75em;padding-inline-start:.85em;border-inline-start:2px solid currentColor}"
+             ".book-guidance p{margin-block:.25em 0}"
+             ".book-reader-nav{display:flex;flex-wrap:wrap;gap:.35em 1.25em;margin:1em 0 2em;font-size:.85em}"
+             ".reader-section-lead{border-inline-start:3px solid var(--rule);padding-inline-start:1em}"
+             ".reader-section-lead p{margin-top:.4em}"
+             ".card.book-key{border-width:0 0 0 3px;border-radius:0;margin:1.35em 0}"
+             ".book-detail-link{font-size:.85em}.book-detail-fold{margin:1em 0}"
+             ".book-detail-fold>summary{cursor:pointer;color:var(--accent);font-weight:600}</style>")
     page = render_reading_page(heading, language, "".join(toc), style + text, mathjax=MATHJAX,
                                mathjax_bundle=mathjax_bundle, width_em=36, version=f"{route} / {digest}")
     script = FRAGMENT_ASSET.read_text(encoding="utf-8")

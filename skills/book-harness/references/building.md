@@ -51,6 +51,17 @@ output to readers.
 - **Building.** Compile with the project's build path ([course-authoring](../../course-authoring/SKILL.md) for
   courses, [labo-build](../../labo-build/SKILL.md) for papers); the tool does not compile. Structural and visual PDF
   checks, index coverage and the output review are separate evidence from `book check`.
+  For renderer or index changes, run the short route before the assembled build.
+
+  `python3 -m unittest discover -s .agents/tests -p test_book.py -k reader_output_preserves`
+
+  The route checks stage numbering around a multiline display and a Greek symbol in the formula index.
+  It checks TeX and HTML and compiles a PDF when XeLaTeX, makeindex and pdftotext are installed.
+  With a project-specific preamble or adapter, also check the rendered numbers and glyphs using those settings.
+- **Proof endings.** When a proof mark is stranded after the final paragraph or list, fix the TeX rendering
+  and keep the mark with the closing prose. Verify the original text on a page boundary with the actual
+  preamble. For proofs ending in a display, inspect the equation number and proof mark separately.
+  Keep the card fingerprints and use output delta review on the changed PDF pages.
 - **Reading.** Give readers the [shared reading page](views.md#reader-facing-html) from `book read`.
   `book html` gives the card and dependency tools.
 - **Equations and indexes.** Set `typed_navigation: true` when creating a numbered card book. Use a display for each

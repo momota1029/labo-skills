@@ -84,8 +84,10 @@ See [card build and navigation checks](../book-harness/references/building.md#re
 
 ## カード本の式・索引・番号一覧
 
-`typed_navigation: true` を使うカード本では同じ版の出力を照合する。F01/F02 形式では、同じビルドディレクトリに対して
-`python3 .agents/skills/reading-book-output-review/scripts/check_reader_references.py --build DIR`
-を実行する（`pypdf` が必要）。aux の型、PDF の実際の索引・番号一覧ページにあるリンク、
+`typed_navigation: true` を使うカード本では同じ版の出力を照合する。F01/F02 形式では、同じビルドディレクトリを使う。配付前に `pypdf` を読み込めるプロジェクトの検査用Pythonを確認し、その実行ファイルで
+`output_check.py --pdf DIR/main.pdf --out REPORT_DIR --typed-references` を実行する。
+`--previous OLD.pdf` は前版との変更頁の検出に使う。各検査の `pass`、`findings`、`not_run` とその証拠・残件を
+固定版に添える。 `not_run` は未確認として原因と再実行条件を残す。
+aux の型、PDF の実際の索引・番号一覧ページにあるリンク、
 HTML のアンカーと表示番号を照合する。数式索引では式への着地を確認する。
 代表操作では本文の式参照と、折りたたまれた証明または解答への索引リンクを確認する。
