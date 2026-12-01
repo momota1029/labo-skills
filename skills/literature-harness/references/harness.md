@@ -23,7 +23,7 @@ L html [--route R] [--out DIR]  # local pages
 L read [--route R] [--out DIR]  # the reading page of a route: statements in reading order, with the glue
 L wording [--limit 40]          # what the field writes that we do not, and what we write that it never does
 L terms                         # the words this project explains, where they are read, and what is still bare
-L read-point [--id PID] [--out DIR]  # the reader of a 言いたいこと: thin main text, then 付録 A–D
+L read-point [--id PID] [--out DIR]  # the readings (one per point) and the shared 付録 A 全体マップ, B 前提知識, C 資料
 L leak-check --source DIR... [--min-run 12] [--min-chars 30] [--reading-only]  # runs of a source text in our own text
 L impact ID...                  # what cites this record or statement, and whether it was anchored to it as it is now
 L closure ID...                 # what a statement rests on: records, their sources and terms, and its searches
@@ -59,7 +59,8 @@ pool/markers.yaml     staining or pathway markers (inference chains)
 pool/map.yaml         overview map: nodes, bands, edges with a basis
 pool/vocab.yaml       canonical names and aliases per field
 pool/anchors.yaml     fingerprints each summary, marker, point or route section was written against
-pool/points/*.md      言いたいこと: one line, its sections, their prose and the statements each places
+pool/points/*.md      言いたいこと: one line, the sections it places (and their orders), an optional figure
+pool/sections/*.md    節: a passage that reads on its own — heading, our text, figures, key statements
 pool/terms/*.md       用語: one word explained in our own words, its rung, what it leans on, a drawing
 pool/stencils.yaml    型紙: a field's shapes, built from the harness's geometry
 pool/wording.yaml     言い方の表: the corpus of the field, what to avoid, what it says instead
@@ -550,46 +551,84 @@ route sections, a record that supersedes it — and whether each was anchored to
 source's licence, depth and terms, and for a gap statement the searches with their date and screening.
 
 
-## 言いたいこと and its reader
+## 言いたいこと, 節 and the reader
 
 ```yaml
+# pool/points/pt-….md
 ---
 id: pt-…
 kind: point
-sections:
-- id: s1
-  title: …
-  main: [cl-…, cl-…]   # key statements: at most [reader].max_main_per_section
-  also: [cl-…]         # the rest; only in 付録 A
-  read:                # the order the reader meets things; without it, the key statements alone
-  - text: |-           # our own words. [[tm-…]] opens a word, [[cl-…]] names a statement
-      …
-  - {diagram: dg-…, refs: [NODE, e-…], title: …}   # a figure of its own; refs crop it
-  - {claim: cl-…}      # a key statement of this section, with its own cropped figure
-  - {term: tm-…}       # a word explained on its own line
-against: [cl-…]        # optional: statements that cut against the point
+sections: [sec-…, sec-…]        # section cards in reading order (a section may also be written inline)
+orders:                         # optional named orders; the reading page offers them
+  短く: [sec-…]
+figure: {diagram: dg-…, refs: [NODE], title: …}   # optional figure of the point itself
+against: [cl-…]                 # optional: statements that cut against the point
+reader: {assumed: [前提]}       # optional: this point speaks to a reader who knows these rungs
 ---
 ## 言いたいこと
 one line.
 
 ## なぜそう言えるか
-optional glue; states no fact the cited statements do not carry.
+optional; states no fact the cited statements do not carry.
 
 ## 注
-optional; needed when a cited statement has records against it.
+optional; shown at the foot as 「この言い分の範囲」; needed when a cited statement has records against it.
 ```
 
-Say what a figure shows and what a word means before the statement that needs them: `DIAGRAM-UNREAD`
+```yaml
+# pool/sections/sec-….md  (kind: section) — a passage that reads on its own
+---
+id: sec-…
+kind: section
+title: BET を阻害すると、筋管ができない     # names what is at stake
+main: [cl-…, cl-…]             # key statements: at most [reader].max_main_per_section
+also: [cl-…]                   # the rest; only in 付録 A
+read:                          # the order the reader meets things
+- text: |-                     # our own words; [[tm-…]] opens a word, [[cl-…]] names a statement
+    …
+- diagram: dg-…                # a figure of its own (refs: [NODE, e-…] crops it)
+- claim: cl-…                  # a key statement of this section, with its own cropped figure and 要点
+- term: tm-…                   # a word explained on its own line
+---
+## 注
+optional.
+```
+
+Say what a figure shows and what a word means before the statement that needs it: `DIAGRAM-UNREAD`
 flags a figure or statement with no sentence reading it, `POINT-READ` a statement or figure that is not
-this section's and a key statement left unplaced, and `POINT-NEW-FACT` runs per section over the prose as
-the reader sees it (`[[id|書き方]]` leaves only the 書き方).
+this section's or a key statement left unplaced, and `POINT-NEW-FACT` runs per section over the prose as
+the reader sees it (`[[id|書き方]]` leaves only the 書き方). A section stands alone, so any order reads:
+`SECTION-ALONE` flags a phrase that leans on a neighbour or on the point, `TERM-UNLINKED` is per section,
+`SECTION-TITLE` wants a name in the heading. `anchor sec-…` records the fingerprints of its statements.
 
 A statement carries `## 要点` — one sentence on what does the work in it. It is a property of the
-statement, so it is written once; a point only chooses which statements are key.
+statement, so it is written once; a section only chooses which statements are key.
 
-`L read-point` (or `html`) writes `point-<id>.html`: the main text with one cropped figure per key
-statement, then 付録 A (the map and the detailed reading), 付録 B (said against done, typed, ending with
-everything not 一致), 付録 C (how the sources relate) 付録 D (what a newcomer needs, rung by rung) and 付録 E (sources and terms).
+`L read-point [--id PID]` (or `html`) writes `point-<id>.html` for each point, `reading.html` (the list of
+points and of sections with who uses them) and three appendices shared by the whole project:
+`appendix-a.html` (全体マップ: every pathway figure, every item, every statement with records and the
+said-versus-done table, what is not yet said), `appendix-b.html` (前提知識: every term card, rung by rung
+in dependency order) and `appendix-c.html` (資料どうしの関係: every source with `## この資料は`, what it
+covers, what rests on it, licence and depth, the relation figure, a compound × paper table and the licence
+list). Opened with `?p=<point>` an appendix colours what that point used (`data-points` on every entry,
+`pdata` JSON for the figures) and can show only that. A reading's own page has the tab row; `?order=name`
+and `?sections=a,b` open a reading in a given order.
+
+`L terms` lists the words; `check` adds `SOURCE-SUMMARY` (a paper or database with no `## この資料は`),
+`TERM-UNDEFINED` over statements and source summaries as well as readings, and `REL` for relations, where
+`type: cites` is allowed.
+
+### Rows of 付録 A: said against done
+
+| type | meaning | where it comes from |
+| --- | --- | --- |
+| 一致 | the sentence and the record name the same thing | the record's readout appears in the statement |
+| 代理 | something else was measured in its place | the readout does not appear in the statement |
+| 選択 | the experiment fixed what the sentence leaves open | every `conditions` entry; the context role |
+| 外 | the sentence does not cover it | no `n`; provenance other than primary; `same_data_as` |
+
+Add rows by hand in a statement's `## 対応` table (`言っていること | 実際にやったこと | 型 | 注`).
+`[schema.role_labels]` gives the roles and condition keys their names in the reader's language.
 
 ### 用語: words the reader may not have
 
@@ -673,14 +712,3 @@ Take a corpus in only under the same rules as any other source, keep the origina
 and run `leak-check --source <corpus dir>` so that writing like the field stays short of writing its
 sentences.
 
-### Rows of 付録 B
-
-| type | meaning | where it comes from |
-| --- | --- | --- |
-| 一致 | the sentence and the record name the same thing | the record's readout appears in the statement |
-| 代理 | something else was measured in its place | the readout does not appear in the statement |
-| 選択 | the experiment fixed what the sentence leaves open | every `conditions` entry; the context role |
-| 外 | the sentence does not cover it | no `n`; provenance other than primary; `same_data_as` |
-
-Add rows by hand in a statement's `## 対応` table (`言っていること | 実際にやったこと | 型 | 注`).
-`[schema.role_labels]` gives the roles and condition keys their names in the reader's language.

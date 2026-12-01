@@ -350,7 +350,7 @@ def build(P, out, route=None):
     import survey_html
     pages = []
     global NAV
-    EXTRA_NAV[:] = ([(f"point-{p}.html", (P.points[p].secs.get("言いたいこと") or p)[:14] + "…") for p in P.points]) + \
+    EXTRA_NAV[:] = ([("reading.html", "通読")] if P.points else []) + \
         ([("walk.html", "通読を組む")] if P.diagrams and P.claims else []) + \
         ([(f"read-{n}.html", "読み物" if len(P.routes) == 1 else f"読み物：{n}") for n in P.routes]) + \
         ([("diagrams.html", "図")] if P.diagrams else []) + \

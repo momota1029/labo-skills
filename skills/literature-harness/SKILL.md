@@ -138,45 +138,62 @@ field (`highlights-from-records`, for example protein classes at a chosen depth)
 ## What you want to say, and the reading it makes
 
 A survey is not a pile of statements: it is **one thing a person wants to say**, and the statements are
-what makes that case. `pool/points/<id>.md` (`kind: point`) holds that one line, the sections it runs in,
-and the statements each section places — at most `[reader].max_main_per_section` (default 2) as **key
-statements** in the main text, the rest only in the appendix. A statement carries its own **`## 要点`**:
-one sentence saying what does the work in it (which record, which condition), written once and the same
-wherever it appears; which of them are key is the point's choice, not the statement's. The checks keep
-the point honest: it cites statements (`POINT-CITES`), states no number they do not carry
-(`POINT-NEW-FACT`), keeps the main text thin (`POINT-MAIN-MAX`), does not place a statement twice
-(`POINT-TWICE`), gives every key statement a 要点 (`CLAIM-POINT`) and does not hide what cuts against it
-(`POINT-AGAINST`, with the opposing records and the statements that disagree always drawn beside it).
+what makes that case. `pool/points/<id>.md` (`kind: point`) holds that one line (`## 言いたいこと`, with
+`## なぜそう言えるか` and `## 注`), the **sections** it places in an order, and optionally a figure of its
+own (`figure: {diagram, refs, title}`) and named orders. The point is the only thing that changes from
+reading to reading; the rest is a pool of cards.
 
-The reader of a point is laid out as a method paper is read, and the order — the one thing a paper gives
-for free — comes from the point, so the same cards make a different reading for every point:
+**A section is a card that reads on its own** (`pool/sections/<id>.md`, `kind: section`): a heading that
+names what is at stake, our own running text, the statements it places and the figures it reads. Its
+`read` list is the order the reader meets things — `text` (our words; `[[tm-…]]` opens a word,
+`[[cl-…]]` names a statement), `diagram` (a figure of its own), `claim` (a key statement, drawn with its
+own cropped figure, then the statement and its 要点), `term`. At most `[reader].max_main_per_section`
+(default 2) statements are key (`main`); the rest sit only in the appendix (`also`). A statement carries
+its own **`## 要点`**, written once and the same wherever it appears.
 
-- **main text**: our own running text, with the key statements and the figures inside it. A section's
-  `read` is the order the reader meets things: `text` (what we say in our own words), `claim` (a key
-  statement, drawn with **its own figure cropped to that one statement** — the nodes its targets sit on,
-  the marks of its items, the arrows that cite it — then the statement and its 要点), `diagram` (a figure
-  of its own) and `term`. Explain what a word means, where the pathway runs and what the figure shows
-  **before** the statement that needs it; a section with no `read` falls back to the key statements alone.
-  The checks hold the text to the records: `DIAGRAM-UNREAD` for a figure or statement with no sentence
-  reading it, `POINT-READ` for a statement or figure that is not this section's or a key statement left
-  unplaced, and `POINT-NEW-FACT` per section for a number no statement it places carries.
-- **付録 A**: the whole map, then every statement of every section with the records behind it.
-- **付録 B**: what the statements say against **what was actually done**, row by row and typed —
-  一致 (the same thing), 代理 (a stand-in was measured), 選択 (the experiment fixed what the sentence
-  leaves open), 外 (the sentence does not cover it) — grouped by source (B.k) and record (B.k.j), and
-  ending with **everything the reading does not say outright**: every row that is not 一致. Rows are
-  derived from the roles, conditions, `n` and provenance the records already carry; a statement may add
-  rows by hand in a `## 対応` table.
-- **付録 C**: the sources themselves as a figure — the same data reported twice (`same_data_as`), stated
-  relations between works, records that contradict each other, and sources that merely look at the same
-  thing. A survey's weight depends on this and the pathway map says nothing about it.
-- **付録 D**: what a newcomer needs, rung by rung, each word after the words its explanation leans on, with
-  its drawing, the long form and where it was read; the rungs the point's reader already stands on are left
-  out.
-- **付録 E**: the sources, their licences, how deeply they were read and where their terms were checked.
+Because a section stands alone, **any order reads**. A point lists its sections (`sections: [sec-a, sec-b]`)
+and may offer named orders (`orders: {短く: [sec-a]}`); the reading page has a selector for them, ↑↓ buttons
+to move sections, and a button that copies the current order as a `sections:` line, and `?order=name` or
+`?sections=a,b` in the address opens one directly. The same section is placed by several points. The
+checks hold a section to that: it may not lean on another section or on the point (`SECTION-ALONE`:
+「前の節」「この通読」「最初の例」…), opens the words it uses itself (`TERM-UNLINKED` is per section — an
+opening in another section does not count, because it can move), names its subject in its heading
+(`SECTION-TITLE`), reads every figure and statement it shows (`DIAGRAM-UNREAD`), carries no number its
+statements do not (`POINT-NEW-FACT`), and is anchored to its statements (`STALE` when one is reworded). A
+point states no number its statements do not carry, does not place a section or statement twice
+(`POINT-TWICE`), names only its own sections in an order (`POINT-ORDER`) and does not hide what cuts against
+it (`POINT-AGAINST`, with the opposing records always in a folded line above the sections).
 
-`read-point` writes these pages; `walk.html` is the workbench for finding a point: pick a target, a compound, a direction, a system or a
-mark, reorder, and when a combination reads well, turn it into a point card.
+**Pages.** `read-point` (or `html`) writes one **通読** per point and three appendices that belong to the
+whole project, each written once:
+
+- **通読** (`point-<id>.html`): the point, the optional figure, the sections in order, and at the foot
+  what this reading does not say outright — every row of the said-versus-done table that is not 一致,
+  by type, each linking to the statement's own table.
+- **付録 A　全体マップ** (`appendix-a.html`): every pathway figure; every item with its marks and the
+  record table; every statement with its records, direction, conditions, what it says against what was
+  actually done (一致 the same thing / 代理 a stand-in was measured / 選択 the experiment fixed what the
+  sentence leaves open / 外 the sentence does not cover — rows come from the roles, conditions, `n` and
+  provenance the records carry, plus a `## 対応` table by hand) and the readings that use it; and what is
+  not yet said (gap statements, statements on no figure, statements no reading uses, the queue and the
+  search ledger).
+- **付録 B　前提知識** (`appendix-b.html`): every word the project explains, rung by rung, each after the
+  words its explanation leans on, with its drawing, long form and where it was read. Its completeness is
+  judged against everything we write (`TERM-UNDEFINED` over statements, source summaries and sections), not
+  against one reading.
+- **付録 C　資料どうしの関係** (`appendix-c.html`): every source — what it is (`## この資料は`, our words;
+  `SOURCE-SUMMARY` if missing), what it covers (counted from its records), what rests on it, its licence,
+  depth and where the terms were read — then the relations as a figure (the same data, citation,
+  contradiction, the same compound or system, the same references) and a compound × paper table.
+
+A reading opens an appendix with `?p=<point>`, and the appendix colours what that reading used and can show
+only that. The tab row (通読 | 付録 A | 付録 B | 付録 C) is on every page. `walk.html` is the workbench for
+finding a point: pick a target, a compound, a direction, a system or a mark, reorder, and when a
+combination reads well, turn it into a point card.
+
+Relations between sources (`pool/relations.yaml`, each stating where it is read) include `cites`; a
+citation index such as OpenAlex gives the references of each paper, and both direct citations and shared
+references between the papers of the survey can be recorded from it.
 
 ### Who the reading is for, and the words it must explain
 

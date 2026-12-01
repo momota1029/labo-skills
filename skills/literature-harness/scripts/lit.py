@@ -48,10 +48,10 @@ ACCESS_OWN_TYPES = {"list", "own"}          # the user's own list or results: ne
 DEPTHS = ["bib", "abstract", "skim", "records", "method"]
 DEPTH_JA = {"bib": "書誌だけ", "abstract": "要旨", "skim": "拾い読み", "records": "記録にした", "method": "精読（method-harness）"}
 WORK_RELATIONS = {"extends", "specializes", "same-method", "uses", "improves", "reproduces", "contradicts",
-                  "compares", "other"}
+                  "compares", "cites", "other"}
 WORK_RELATIONS_JA = {"extends": "拡張する", "specializes": "特殊化する", "same-method": "同じ手法を別の設定で使う",
                      "uses": "結果を使う", "improves": "評価を改善する", "reproduces": "再現する",
-                     "contradicts": "食い違う", "compares": "比べる", "other": "その他"}
+                     "contradicts": "食い違う", "compares": "比べる", "cites": "引用する", "other": "その他"}
 MARK_BY = {"user", "records"}
 EDGE_TYPES = {"activates", "inhibits", "phosphorylates", "binds", "produces", "precedes", "uses", "extends",
               "implements", "improves", "other"}
@@ -163,6 +163,9 @@ class Project:
         self.points = {}      # 言いたいこと: a point to be made, citing statements rather than records
         for p in sorted(self.root.glob("pool/points/*.md")):
             self._card(p, self.points, ("point",))
+        self.sections = {}    # 節: a passage that reads on its own; a point places sections in an order
+        for p in sorted(self.root.glob("pool/sections/*.md")):
+            self._card(p, self.sections, ("section",))
         self.terms = {}       # 用語: a word the reader may not have, explained in our own words
         self.shared_terms = set()
         shared = self.shared_dir()
@@ -375,7 +378,13 @@ class Project:
                                    sort_keys=True, default=str) + body)
         if item_id in self.points:
             c = self.points[item_id]
-            return sha8(json.dumps({k: c.fm.get(k) for k in ("kind", "says", "against", "order", "scope")},
+            return sha8(json.dumps({k: c.fm.get(k) for k in ("kind", "says", "sections", "orders", "figure",
+                                                              "against", "order", "scope", "reader")},
+                                   sort_keys=True, default=str)
+                        + "\0".join(f"{k}\0{norm(v)}" for k, v in c.secs.items()))
+        if item_id in self.sections:
+            c = self.sections[item_id]
+            return sha8(json.dumps({k: c.fm.get(k) for k in ("kind", "title", "main", "also", "read")},
                                    sort_keys=True, default=str)
                         + "\0".join(f"{k}\0{norm(v)}" for k, v in c.secs.items()))
         if item_id in self.searches:
@@ -420,6 +429,9 @@ class Project:
                 return [x for x in (rel.get("from"), rel.get("to")) if x and ":" in str(x)] + list(rel.get("ext") or [])
         if item_id in (self.marks or {}):
             return list((self.marks[item_id] or {}).get("claims") or [])
+        if item_id in self.sections:
+            c = self.sections[item_id]
+            return list(dict.fromkeys(list(c.get("main") or []) + list(c.get("also") or [])))
         if item_id in self.points:
             pt = self.points[item_id]
             says = [c for s in point_sections(self, pt) for c in s["main"] + s["also"]]
@@ -1346,16 +1358,37 @@ def outside_rows(P, cids):
     return out
 
 
-def point_sections(P, pt):
-    """A point reads in sections: at most a few key statements each (main), the rest only in the
-    appendix (also). A flat `says` is one section of key statements."""
-    secs = pt.get("sections")
-    if secs:
-        return [{"id": s.get("id") or f"s{i}", "title": s.get("title") or "",
-                 "main": list(s.get("main") or []), "also": list(s.get("also") or []),
-                 "read": read_of(s)}
-                for i, s in enumerate(secs, 1) if isinstance(s, dict)]
-    return [{"id": "s1", "title": "", "main": list(pt.get("says") or []), "also": [], "read": []}]
+def _section(sid, d, card, note=""):
+    return {"id": sid, "title": d.get("title") or "", "main": list(d.get("main") or []),
+            "also": list(d.get("also") or []), "read": read_of(d), "card": card, "note": note}
+
+
+def point_sections(P, pt, order=None):
+    """A point reads in sections: a section is a card of its own (`sections: [sec-…]`) or written inline.
+    At most a few key statements each (main), the rest only in the appendix (also). `order` is a list of
+    section ids and puts them in that order (and leaves out the others). A flat `says` is one section."""
+    raw = pt.get("sections")
+    if raw:
+        out = []
+        for i, x in enumerate(raw, 1):
+            if isinstance(x, str):
+                c = P.sections.get(x)
+                out.append(_section(x, c.fm if c else {}, True, (c.secs.get("注") or "") if c else "")
+                           | ({"missing": True} if c is None else {}))
+            elif isinstance(x, dict):
+                out.append(_section(x.get("id") or f"s{i}", x, False))
+    else:
+        out = [_section("s1", {"main": list(pt.get("says") or [])}, False)]
+    if order:
+        by = {s["id"]: s for s in out}
+        out = [by[i] for i in order if i in by]
+    return out
+
+
+def point_orders(pt):
+    """The named orders a point offers besides its own: {name: [section ids]}."""
+    o = pt.get("orders")
+    return {str(k): list(v or []) for k, v in o.items()} if isinstance(o, dict) else {}
 
 
 def read_of(sec):
@@ -1563,65 +1596,33 @@ def names_in_play(P):
     return {w for w in out if len(str(w)) >= 2}
 
 
-def check_point_titles(P, pid, secs, E):
-    """A section heading names what is at stake. 「止まる」 does not say what stops."""
-    names = names_in_play(P)
-    for s in secs:
-        title = str(s.get("title") or "")
-        if not title.strip():
-            E.append(("WARN", "POINT-TITLE", pid, f"{s['id']}: 見出しがない"))
-            continue
-        if not any(mentions(w, title) for w in names):
-            roles = "・".join(str((P.schema.get("role_labels") or {}).get(r, r)) for r in P.schema.get("roles") or [])
-            E.append(("WARN", "POINT-TITLE", pid,
-                      f"{s['id']}: 見出し「{title}」が何の話か言っていない（"
-                      + (f"{roles}の名前か、" if roles else "") + "説明した語を入れる）"))
+def check_title(P, code, owner, sid, title, E):
+    """A heading names what is at stake: 「止まる」 does not say what stops."""
+    title = str(title or "")
+    if not title.strip():
+        E.append(("WARN", code, owner, f"{sid}: 見出しがない"))
+    elif not any(mentions(w, title) for w in names_in_play(P)):
+        roles = "・".join(str((P.schema.get("role_labels") or {}).get(r, r)) for r in P.schema.get("roles") or [])
+        E.append(("WARN", code, owner, f"{sid}: 見出し「{title}」が何の話か言っていない（"
+                  + (f"{roles}の名前か、" if roles else "") + "説明した語を入れる）"))
 
 
-def check_point_prose(P, pid, pt, secs, E):
-    """The running text of a point: it reads the figures it shows, explains the words it uses, and
-    carries no number the statements it places do not carry."""
-    for s in secs:
-        prose = ""
-        for it in s["read"]:
-            bad = set(it) - READ_KEYS
-            if bad:
-                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 読みの要素に {sorted(bad)} は使えない"))
-            if it.get("claim") and it["claim"] not in s["main"] + s["also"]:
-                E.append(("ERR", "POINT-READ", pid,
-                          f"{s['id']}: {it['claim']} はこの節の main / also にない"))
-            if it.get("diagram") and it["diagram"] not in P.diagrams:
-                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 図 {it['diagram']} がない"))
-            if it.get("term") and it["term"] not in P.terms:
-                E.append(("ERR", "POINT-READ", pid, f"{s['id']}: 用語 {it['term']} がない"))
-            if (it.get("diagram") or it.get("claim")) and not prose.strip():
-                E.append(("WARN", "DIAGRAM-UNREAD", pid,
-                          f"{s['id']}: {it.get('diagram') or it.get('claim')} の前に、それを読む文がない"))
-            prose += "\n\n" + shown_text(it.get("text"))
-        if s["read"]:
-            placed = {it["claim"] for it in s["read"] if it.get("claim")}
-            missing = [c for c in s["main"] if c not in placed]
-            if missing:
-                E.append(("WARN", "POINT-READ", pid,
-                          f"{s['id']}: 本文に出す文 {'、'.join(missing)} が読みの並びに置かれていない"))
-        behind = facts_behind(P, s["main"] + s["also"])
-        new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(prose) if m.group(1) not in behind})
-        if new:
-            E.append(("WARN", "POINT-NEW-FACT", pid,
-                      f"{s['id']}: 読ませる文に、引いた文にない数値がある: " + "、".join(new[:5])))
-    raw = read_texts(secs) + "\n" + "\n".join(str(v) for v in pt.secs.values())
-    linked = {m.group(1).strip() for m in LINK_RE.finditer(raw)}
-    text = shown_text(raw)
-    for i in linked:
-        if i not in P.terms and i not in P.claims and i not in P.records and i not in P.diagrams:
-            E.append(("ERR", "POINT-READ", pid, f"[[{i}]] は用語でも文でも記録でも図でもない"))
+ALONE_RE = re.compile(r"前の節|次の節|上の節|下の節|前節|次節|前述|上述|先に(?:述べ|見)|さきほど|先ほど|"
+                      r"すでに(?:見た|述べ)|上で見|下で見|次に見る|最初の例|次の例|もう一つ|三つめ|二つめ|"
+                      r"一つめ|最後に、|ここまで|この通読|この節の前")
+
+
+def check_terms_used(P, owner, raw, known, E):
+    """Words of this text the reader may not have: each is opened here, in this text, not somewhere else
+    (a section can be moved, so it may not lean on another's opening). Once per card."""
     if not reader_cfg(P, "require_terms", True):
         return
+    linked = {m.group(1).strip() for m in LINK_RE.finditer(raw)}
+    text = shown_text(raw)
     words = term_words(P)
-    rest = text                      # a word inside a term already opened here is explained already
+    rest = text
     for w in sorted((w for w, tid in words.items() if tid in linked), key=len, reverse=True):
         rest = rest.replace(w, "□")
-    known = assumed(P, pt)
     bare = {}
     for w, tid in sorted(words.items()):
         if term_level(P, P.terms[tid]) in known:
@@ -1629,39 +1630,138 @@ def check_point_prose(P, pid, pt, secs, E):
         if mentions(w, rest) and tid not in linked:
             bare.setdefault(tid, []).append(w)
     for tid, ws in bare.items():
-        E.append(("WARN", "TERM-UNLINKED", pid,
+        E.append(("WARN", "TERM-UNLINKED", owner,
                   f"{'・'.join(f'「{w}」' for w in ws[:4])}を使っているのに {tid} を開いていない（[[{tid}]] で説明が出る）"))
     for w in explain_words(P):
-        if w in words or not mentions(w, rest):
+        if w in words or not mentions(w, rest) or any(mentions(w, k) for k in words):
             continue
-        if any(mentions(w, k) for k in words):
-            continue
-        E.append(("WARN", "TERM-UNDEFINED", pid, f"「{w}」を説明せずに使っている（pool/terms/ に札を作る）"))
+        E.append(("WARN", "TERM-UNDEFINED", owner, f"「{w}」を説明せずに使っている（pool/terms/ に札を作る）"))
+    for i in linked:
+        if i not in P.terms and i not in P.claims and i not in P.records and i not in P.diagrams:
+            E.append(("ERR", "POINT-READ", owner, f"[[{i}]] は用語でも文でも記録でも図でもない"))
+
+
+def check_section(P, owner, s, E, cap, known=None):
+    """A section reads on its own: its key statements have a point and are placed, every figure and
+    statement is read by a sentence, it states no number its statements do not carry, it opens the words
+    it uses, and it does not lean on another section."""
+    sid = s["id"]
+    if len(s["main"]) > cap:
+        E.append(("WARN", "POINT-MAIN-MAX", owner, f"{sid}: 本文に出す文が {len(s['main'])} 件（{cap} 件まで。残りは also へ）"))
+    if not s["main"] and s["also"]:
+        E.append(("WARN", "POINT-MAIN-MAX", owner, f"{sid}: 本文に出す文がない"))
+    for c in s["main"] + s["also"]:
+        if c not in P.claims:
+            E.append(("ERR", "POINT-CITES", owner, f"{sid}: {c} はまとめの文ではない"))
+    for c in s["main"]:
+        if c in P.claims and not (P.claims[c].secs.get("要点") or P.claims[c].secs.get("Point")):
+            E.append(("WARN", "CLAIM-POINT", c, f"本文に出す文には要点がいる（{owner}/{sid}）"))
+    prose = ""
+    for it in s["read"]:
+        bad = set(it) - READ_KEYS
+        if bad:
+            E.append(("ERR", "POINT-READ", owner, f"{sid}: 読みの要素に {sorted(bad)} は使えない"))
+        if it.get("claim") and it["claim"] not in s["main"] + s["also"]:
+            E.append(("ERR", "POINT-READ", owner, f"{sid}: {it['claim']} はこの節の main / also にない"))
+        if it.get("diagram") and it["diagram"] not in P.diagrams:
+            E.append(("ERR", "POINT-READ", owner, f"{sid}: 図 {it['diagram']} がない"))
+        if it.get("term") and it["term"] not in P.terms:
+            E.append(("ERR", "POINT-READ", owner, f"{sid}: 用語 {it['term']} がない"))
+        if (it.get("diagram") or it.get("claim")) and not prose.strip():
+            E.append(("WARN", "DIAGRAM-UNREAD", owner,
+                      f"{sid}: {it.get('diagram') or it.get('claim')} の前に、それを読む文がない"))
+        prose += "\n\n" + shown_text(it.get("text"))
+    if s["read"]:
+        placed = {it["claim"] for it in s["read"] if it.get("claim")}
+        missing = [c for c in s["main"] if c not in placed]
+        if missing:
+            E.append(("WARN", "POINT-READ", owner, f"{sid}: 本文に出す文 {'、'.join(missing)} が読みの並びに置かれていない"))
+    behind = facts_behind(P, s["main"] + s["also"])
+    new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(prose) if m.group(1) not in behind})
+    if new:
+        E.append(("WARN", "POINT-NEW-FACT", owner, f"{sid}: 読ませる文に、引いた文にない数値がある: " + "、".join(new[:5])))
+    m = ALONE_RE.search(prose)
+    if m:
+        E.append(("WARN", "SECTION-ALONE", owner,
+                  f"{sid}: 「{m.group(0)}」は別の節や通読に頼る言い方（節は単独で読める。順を入れ替えても通じるように）"))
+    raw = "\n\n".join(str(i.get("text") or "") for i in s["read"]) + "\n" + str(s.get("note") or "")
+    check_terms_used(P, f"{owner}/{sid}" if not s["card"] else owner, raw,
+                     assumed(P) if known is None else known, E)
+
+
+def check_pool_terms(P, E):
+    """前提知識 is for every reading, so its completeness is judged against everything we write, not against
+    one reading: a word of the project's vocabulary that appears in a statement, a source summary or a
+    section and has no card is `TERM-UNDEFINED` there."""
+    if not reader_cfg(P, "require_terms", True) or not (P.terms or P.points or P.sections):
+        return                       # a project that has not begun to explain words is not asked to
+    words = term_words(P)
+    texts = {}
+    for cid, c in P.claims.items():
+        texts[cid] = shown_text("\n".join(str(v) for k, v in c.secs.items()))
+    for sid, c in P.sources.items():
+        if c.secs.get("この資料は"):
+            texts[f"{sid}#summary"] = shown_text(c.secs["この資料は"])
+    seen = set()
+    for owner, text in texts.items():
+        for w in explain_words(P):
+            if w in words or (owner, w) in seen or not mentions(w, text):
+                continue
+            if any(mentions(w, k) for k in words):
+                continue
+            seen.add((owner, w))
+            E.append(("WARN", "TERM-UNDEFINED", owner, f"「{w}」を説明せずに使っている（pool/terms/ に札を作る）"))
+
+
+def check_source_summaries(P, E):
+    """A source says what it is: a paper or a database that the project uses is described in our own words
+    (`## この資料は`), so that the sources appendix is more than a list of titles."""
+    for sid, c in P.sources.items():
+        if c.get("type") in ("paper", "database") and not (c.secs.get("この資料は") or "").strip():
+            E.append(("WARN", "SOURCE-SUMMARY", sid, "何の資料かの説明（## この資料は）がない"))
+
+
+def check_sections(P, E):
+    """節: a section card is checked wherever it is placed, and anchored to its statements."""
+    cap = int(reader_cfg(P, "max_main_per_section", 2))
+    for sid, c in P.sections.items():
+        s = _section(sid, c.fm, True, c.secs.get("注") or "")
+        check_title(P, "SECTION-TITLE", sid, sid, s["title"], E)
+        check_section(P, sid, s, E, cap)
+        anchored(P, sid, [x for x in s["main"] + s["also"] if x in P.claims], E)
 
 
 def check_points(P, E):
-    """言いたいこと: a point cites the statements that make it, keeps the main text thin, states no fact
-    they do not carry, and does not hide what cuts against it."""
+    """言いたいこと: a point places sections, each of which reads on its own; it cites statements, states
+    no fact they do not carry, and does not hide what cuts against it."""
     cap = int(reader_cfg(P, "max_main_per_section", 2))
     for pid, pt in P.points.items():
         secs = point_sections(P, pt)
-        seen = {}
+        seen, ids = {}, set()
         for s in secs:
-            if len(s["main"]) > cap:
-                E.append(("WARN", "POINT-MAIN-MAX", pid,
-                          f"{s['id']}: 本文に出す文が {len(s['main'])} 件（{cap} 件まで。残りは also へ）"))
-            if not s["main"] and s["also"]:
-                E.append(("WARN", "POINT-MAIN-MAX", pid, f"{s['id']}: 本文に出す文がない"))
+            if s["id"] in ids:
+                E.append(("WARN", "POINT-TWICE", pid, f"節 {s['id']} が重ねて置かれている"))
+            ids.add(s["id"])
+            if s.get("missing"):
+                E.append(("ERR", "POINT-CITES", pid, f"{s['id']} は節の札ではない（pool/sections/）"))
+                continue
             for c in s["main"] + s["also"]:
                 if c in seen:
                     E.append(("WARN", "POINT-TWICE", pid, f"{c} が {seen[c]} と {s['id']} に重ねて置かれている"))
                 seen[c] = s["id"]
-            for c in s["main"]:
-                if c in P.claims and not (P.claims[c].secs.get("要点") or P.claims[c].secs.get("Point")):
-                    E.append(("WARN", "CLAIM-POINT", c, f"本文に出す文には要点がいる（{pid}/{s['id']}）"))
+            if not s["card"]:
+                check_title(P, "POINT-TITLE", pid, s["id"], s["title"], E)
+                check_section(P, pid, s, E, cap, assumed(P, pt))
+        for name, order in point_orders(pt).items():
+            for i in order:
+                if i not in ids:
+                    E.append(("ERR", "POINT-ORDER", pid, f"並び {name} の {i} はこの点の節にない"))
+        fig = pt.get("figure")
+        if isinstance(fig, dict) and fig.get("diagram") not in P.diagrams:
+            E.append(("ERR", "POINT-READ", pid, f"図 {fig.get('diagram')} がない"))
         says = point_claims(P, pid)
         if not says:
-            E.append(("ERR", "POINT-CITES", pid, "言いたいことは、それを支えるまとめの文を引く（says）"))
+            E.append(("ERR", "POINT-CITES", pid, "言いたいことは、それを支えるまとめの文を引く（sections / says）"))
         for cid in says + list(pt.get("against", [])):
             if cid not in P.claims:
                 E.append(("ERR", "POINT-CITES", pid, f"{cid} はまとめの文ではない"))
@@ -1669,10 +1769,9 @@ def check_points(P, E):
             E.append(("ERR", "POINT-TEXT", pid, "no ## 言いたいこと section"))
         text = "\n".join(str(v) for v in pt.secs.values())
         behind = facts_behind(P, [c for c in says if c in P.claims])
-        new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(text) if m.group(1) not in behind})
+        new = sorted({m.group(0) for m in VALUE_IN_TEXT.finditer(shown_text(text)) if m.group(1) not in behind})
         if new:
-            E.append(("WARN", "POINT-NEW-FACT", pid,
-                      "言いたいことに、引いた文にない数値がある: " + "、".join(new[:5])))
+            E.append(("WARN", "POINT-NEW-FACT", pid, "言いたいことに、引いた文にない数値がある: " + "、".join(new[:5])))
         hidden = []
         for cid in says:
             if cid not in P.claims:
@@ -1682,10 +1781,8 @@ def check_points(P, E):
                     and "注" not in pt.secs and "Note" not in pt.secs:
                 hidden.append(cid)
         if hidden:
-            E.append(("WARN", "POINT-AGAINST", pid,
-                      "逆の記録がある文を引いているのに、逆の側に触れていない: " + "、".join(hidden[:5])))
-        check_point_titles(P, pid, secs, E)
-        check_point_prose(P, pid, pt, secs, E)
+            E.append(("WARN", "POINT-AGAINST", pid, "逆の記録がある文を引いているのに、逆の側に触れていない: " + "、".join(hidden[:5])))
+        check_terms_used(P, f"{pid}/頭", text, assumed(P, pt), E)
         anchored(P, pid, [c for c in says + list(pt.get("against", [])) if c in P.claims], E)
 
 
@@ -1703,6 +1800,9 @@ def check(P):
     check_relations(P, E)
     check_diagrams(P, E)
     check_terms(P, E)
+    check_sections(P, E)
+    check_source_summaries(P, E)
+    check_pool_terms(P, E)
     import wording
     wording.check_wording(P, E)
     check_highlights(P, E)
@@ -1887,10 +1987,19 @@ def our_texts(P):
                 out[f"{name}/{sec.get('id')}"] = t
     for tid, t in P.terms.items():
         out[tid] = "\n".join(str(v) for v in t.secs.values())
+    for sid, c in P.sources.items():
+        if c.secs.get("この資料は"):
+            out[f"{sid}#summary"] = c.secs["この資料は"]
+    for sid, c in P.sections.items():
+        sec = _section(sid, c.fm, True, c.secs.get("注") or "")
+        t = "\n\n".join([str(i.get("text") or "") for i in sec["read"] if i.get("text")] + [sec["note"]])
+        if t.strip():
+            out[sid] = t
     for pid, pt in P.points.items():
-        secs = point_sections(P, pt)
         out[pid] = "\n".join(str(v) for v in pt.secs.values())
-        for sec in secs:
+        for sec in point_sections(P, pt):
+            if sec["card"]:
+                continue
             t = "\n\n".join(str(i.get("text") or "") for i in sec["read"] if i.get("text"))
             if t.strip():
                 out[f"{pid}/{sec['id']}"] = t
@@ -1955,7 +2064,7 @@ def cmd_leak_check(P, a):
     for r in rows:
         r["where"] = ("まとめの文" if r["id"] in P.claims else
                       "用語の説明" if r["id"] in P.terms else
-                      "読ませる文" if r["id"].split("/")[0] in P.points else
+                      "読ませる文" if r["id"].split("/")[0] in P.points or r["id"] in P.sections else
                       "つなぎの文" if P.route_section(r["id"]) is not None else
                       "記録" if r["id"] in P.records else "品目の注")
     shown = [r for r in rows if not a.reading_only or r["where"] != "記録"]
@@ -2536,21 +2645,14 @@ def cmd_terms(P, a):
 
 
 def cmd_read_point(P, a):
+    """The reader: one reading per 言いたいこと, and the three appendices (全体マップ, 前提知識, 資料)."""
     import reader_html
     out = Path(a.out).resolve() if a.out else P.path("out", "out")
-    ids = [a.id] if a.id else list(P.points)
-    if not ids:
+    if not P.points:
         print("pool/points/<id>.md がない（kind: point、## 言いたいこと、sections）"); return 1
-    out.mkdir(parents=True, exist_ok=True)
-    for pid in ids:
-        if pid not in P.points:
-            print(f"{pid}: 言いたいことではない"); return 1
-    import atlas_html
-    title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
-    for pid in ids:
-        f = out / f"point-{pid}.html"
-        f.write_text(atlas_html.page((P.points[pid].secs.get("言いたいこと") or pid)[:40],
-                                     reader_html.body(P, pid), title), encoding="utf-8")
+    if a.id and a.id not in P.points:
+        print(f"{a.id}: 言いたいことではない"); return 1
+    for f in reader_html.build(P, out, only=a.id):
         print(f)
     return 0
 

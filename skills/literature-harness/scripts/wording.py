@@ -61,10 +61,16 @@ def our_reading(P):
         out[cid] = "\n".join(str(v) for v in c.secs.values())
     for tid, t in P.terms.items():
         out[tid] = "\n".join(str(v) for v in t.secs.values())
+    for sid, c in P.sections.items():
+        sec = lit._section(sid, c.fm, True, c.secs.get("注") or "")
+        txt = "\n\n".join([str(i.get("text") or "") for i in sec["read"] if i.get("text")] + [sec["note"]])
+        if txt.strip():
+            out[sid] = lit.shown_text(txt)
     for pid, pt in P.points.items():
-        secs = lit.point_sections(P, pt)
         out[pid] = lit.shown_text("\n".join(str(v) for v in pt.secs.values()))
-        for s in secs:
+        for s in lit.point_sections(P, pt):
+            if s["card"]:
+                continue
             txt = "\n\n".join(str(i.get("text") or "") for i in s["read"] if i.get("text"))
             if txt.strip():
                 out[f"{pid}/{s['id']}"] = lit.shown_text(txt)

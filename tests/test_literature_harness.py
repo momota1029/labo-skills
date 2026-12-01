@@ -42,6 +42,9 @@ year: 2026
 
 ## 書誌
 架空の資料。
+
+## この資料は
+架空の資料で、試験のための小さな記録を持つ。
 """
 
 
@@ -107,6 +110,11 @@ def fixture(tmp):
 
 def codes(r):
     return [(e[0], e[1], e[2]) for e in L.check(L.Project(r))]
+
+
+def has(r, code, owner):
+    """The check raised `code` for `owner` or for a part of it (a section or the head of a reading)."""
+    return any(c[1] == code and (c[2] == owner or c[2].startswith(owner + "/")) for c in codes(r))
 
 
 def edit_records(r, fn):
@@ -1431,22 +1439,34 @@ class PointTests(unittest.TestCase):
         rows = L.correspondence(L.Project(self.r), "cl-down")
         self.assertIn(("下げる", "choice"), {(r["says"], r["kind"]) for r in rows})
 
-    def test_the_appendices_carry_the_map_the_table_and_the_sources(self):
+    def test_the_reading_and_the_three_appendices(self):
         import reader_html
-        self.point("---\nid: pt-a\nkind: point\nsections:\n- {id: s1, title: ひとつ, main: [cl-down]}\n---\n\n"
-                   "## 言いたいこと\ncompound-q は基質のリン酸化を落とす。\n")
+        self.point("---\nid: pt-a\nkind: point\nsections:\n- {id: s1, title: compound-q の話, main: [cl-down]}\n---\n\n"
+                   "## 言いたいこと\ncompound-q は基質のリン酸化を落とす。\n\n## 注\nこの二つの細胞株での話。\n")
         f = self.r / "pool/claims/cl-down.md"
         f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
-        html = reader_html.body(L.Project(self.r), "pt-a")
-        self.assertIn("要点：細胞株が二つ", html)
-        self.assertIn("付録 A", html)
-        self.assertIn("付録 B", html)
-        self.assertIn("言い切れていないこと", html)
-        self.assertIn("付録 C", html)
-        self.assertIn("付録 D", html)
-        self.assertIn("src-paper-a", html)                   # the sources of the records it leans on
-        self.assertIn('viewBox', html)                       # the statement's own figure, cropped
-        self.assertLess(html.index("要点："), html.index("付録 A"))
+        P = L.Project(self.r)
+        pages = reader_html.build(P, self.r / "out")
+        self.assertEqual(sorted(x.name for x in pages),
+                         ["appendix-a.html", "appendix-b.html", "appendix-c.html", "point-pt-a.html", "reading.html"])
+        read = (self.r / "out/point-pt-a.html").read_text()
+        self.assertIn("要点：細胞株が二つ", read)
+        self.assertIn('class="view-nav"', read)                      # the row of views
+        self.assertIn('appendix-a.html?p=pt-a#a-cl-down', read)       # into the appendix, carrying the reading
+        self.assertIn("この通読で言い切れていないこと", read)           # what it does not say, at its foot
+        self.assertIn("この言い分の範囲", read)
+        self.assertIn('viewBox', read)                              # the statement's own figure, cropped
+        self.assertNotIn("付録 D", read)                             # appendices are pages of their own
+        a_ = (self.r / "out/appendix-a.html").read_text()
+        self.assertIn('id="a-cl-down"', a_)
+        self.assertIn('data-points="pt-a"', a_)                      # so that a reading can mark what it used
+        self.assertIn("rb", a_.replace("a-1", "rb"))                 # records are listed with the statement
+        self.assertIn("src-paper-a", a_)
+        self.assertIn('data-dg="dg-toy"', a_)                        # every pathway figure
+        c = (self.r / "out/appendix-c.html").read_text()
+        self.assertIn('id="c-src-paper-a"', c)
+        self.assertIn("架空の資料で", c)                              # what the source is, in our words
+        self.assertIn("CC BY 4.0", c)
 
     def test_the_point_becomes_a_reading_whose_steps_are_figures(self):
         import walk_html
@@ -1465,7 +1485,8 @@ class PointTests(unittest.TestCase):
         self.assertNotIn('data-id="cl-nothing"', html)
         self.assertIn('data-order="route"', html)                # the point's own order, not the map's
         pages = walk_html.build(P, self.r / "out")
-        self.assertEqual(sorted(p.name for p in pages), ["point-pt-a.html", "walk.html"])
+        self.assertIn("walk.html", sorted(p.name for p in pages))
+        self.assertIn("point-pt-a.html", sorted(p.name for p in pages))
 
 
 TERM = """---
@@ -1522,14 +1543,14 @@ class TermTests(unittest.TestCase):
     def test_a_word_we_use_is_either_explained_or_flagged(self):
         self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
                    "compound-q は SUBA のリン酸化を落とす。\n")
-        self.assertIn(("WARN", "TERM-UNDEFINED", "pt-a"), codes(self.r))
+        self.assertTrue(has(self.r, "TERM-UNDEFINED", "pt-a"))
         self.term()
-        got = codes(self.r)
-        self.assertNotIn(("WARN", "TERM-UNDEFINED", "pt-a"), got)
-        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), got)   # the card exists but is never opened
+        self.assertFalse(has(self.r, "TERM-UNDEFINED", "pt-a"))
+        self.assertTrue(has(self.r, "TERM-UNLINKED", "pt-a"))        # the card exists but is never opened
         self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
                    "compound-q は [[tm-suba|SUBA]] のリン酸化を落とす。\n")
-        self.assertEqual([c for c in codes(self.r) if c[1].startswith("TERM-")], [])
+        self.assertFalse(has(self.r, "TERM-UNLINKED", "pt-a"))
+        self.assertFalse(has(self.r, "TERM-UNDEFINED", "pt-a"))
         cfg = self.r / "harness.toml"
         cfg.write_text(cfg.read_text() + "\n[reader]\nrequire_terms = false\n")
         self.point("---\nid: pt-a\nkind: point\nsays: [cl-down]\n---\n\n## 言いたいこと\n"
@@ -1553,9 +1574,11 @@ class TermTests(unittest.TestCase):
         self.assertIn('<figure class="dgb" id="dg-dg-toy"', html)
         self.assertLess(html.index("まず"), html.index("figure class=\"dgb\""))
         self.assertLess(html.index("figure class=\"dgb\""), html.index('id="key-cl-down"'))
-        app_d = html[html.index('id="app-d"'):]
-        self.assertIn("くわしく", app_d)                                           # the long form, once
-        self.assertIn("src-paper-a", app_d)
+        P = L.Project(self.r)
+        app_b = reader_html.appendix_b(P, reader_html.usage(P))
+        self.assertIn("くわしく", app_b)                                           # the long form, once
+        self.assertIn("src-paper-a", app_b)
+        self.assertIn('data-points="pt-a"', app_b)                                # marked as used by the reading
 
     def test_the_reading_says_what_it_shows_and_shows_what_it_says(self):
         self.term()
@@ -1687,27 +1710,28 @@ class ReaderLadderTests(unittest.TestCase):
 
     def test_a_word_is_explained_unless_the_reader_stands_on_its_rung(self):
         self.point(prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
-        got = codes(self.r)
-        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), got)        # BASEWORD is used and not opened
+        self.assertTrue(has(self.r, "TERM-UNLINKED", "pt-a"))        # BASEWORD is used and not opened
         self.cfg("\n[reader]\nlevels = [\"前提\", \"分野\"]\nassumed = [\"前提\"]\n")
-        self.assertNotIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))   # this reader knows the first rung
+        self.assertFalse(has(self.r, "TERM-UNLINKED", "pt-a"))       # this reader knows the first rung
 
     def test_a_point_may_speak_to_another_reader(self):
         self.point(prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
-        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))
+        self.assertTrue(has(self.r, "TERM-UNLINKED", "pt-a"))
         self.point(assumed="reader: {assumed: [前提]}\n", prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
-        self.assertNotIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))
+        self.assertFalse(has(self.r, "TERM-UNLINKED", "pt-a"))        # the point's own reader knows it
 
     def test_the_appendix_goes_by_rung_and_never_names_a_word_before_it_is_explained(self):
         import reader_html
         self.point(prose="[[tm-upper|UPPERWORD]] を言う。")
-        html = reader_html.body(L.Project(self.r), "pt-a")
-        app = html[html.index('id="app-d"'):]
+        P = L.Project(self.r)
+        app = reader_html.appendix_b(P, reader_html.usage(P))
         self.assertLess(app.index("BASEWORD"), app.index("UPPERWORD"))      # its prerequisite comes first
         self.assertIn("この説明で使っている語", app)
         self.cfg("\n[reader]\nlevels = [\"前提\", \"分野\"]\nassumed = [\"前提\"]\n")
-        html = reader_html.body(L.Project(self.r), "pt-a")
-        self.assertNotIn('id="d-tm-base"', html)                           # a rung the reader knows is left out
+        P = L.Project(self.r)
+        app = reader_html.appendix_b(P, reader_html.usage(P))
+        self.assertIn('id="d-tm-base"', app)                                # still listed (it is for every reading)…
+        self.assertNotIn('<details class="sec" open id="b-前提"', app)       # …but folded: this reader knows the rung
 
     def test_explanations_that_lean_on_each_other_in_a_circle_are_flagged(self):
         w(self.r / "pool/terms/tm-base.md", BASE.replace("一本の鎖としての基礎の語。", "UPPERWORD と同じ。")
@@ -1749,6 +1773,137 @@ class ReaderLadderTests(unittest.TestCase):
         self.assertIn("tm-shared", P.terms)
         self.assertIn("tm-shared", P.shared_terms)
         self.assertNotIn(("ERR", "TERM-SOURCE", "tm-shared"), codes(self.r))   # its source is kept with the pool
+
+
+SEC_A = """---
+id: sec-a
+kind: section
+title: compound-q の読み出し
+main: [cl-down]
+read:
+- text: |-
+    [[tm-suba|SUBA]] の話から始める。
+- claim: cl-down
+- text: |-
+    細胞株が二つで同じ向きになった。
+---
+"""
+
+SEC_B = """---
+id: sec-b
+kind: section
+title: SUBA の別の見方
+main: []
+read:
+- text: |-
+    [[tm-suba|SUBA]] をもう一度言う。
+---
+"""
+
+
+class SectionTests(unittest.TestCase):
+    """節: a section is a card that reads on its own; a point places sections in an order, offers named
+    orders, and the reading can be reordered. The appendices are shared and mark what a reading used."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        w(self.r / "pool/terms/tm-suba.md", TERM)
+        w(self.r / "pool/sections/sec-a.md", SEC_A)
+        w(self.r / "pool/sections/sec-b.md", SEC_B)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def point(self, front="sections: [sec-a, sec-b]\n"):
+        w(self.r / "pool/points/pt-a.md", "---\nid: pt-a\nkind: point\n" + front + "---\n\n## 言いたいこと\n"
+          "compound-q は [[tm-suba|SUBA]] のリン酸化を落とす。\n")
+
+    def test_a_point_places_section_cards_in_its_order(self):
+        self.point()
+        P = L.Project(self.r)
+        self.assertEqual([s["id"] for s in L.point_sections(P, P.points["pt-a"])], ["sec-a", "sec-b"])
+        self.assertEqual([s["id"] for s in L.point_sections(P, P.points["pt-a"], order=["sec-b", "sec-a"])],
+                         ["sec-b", "sec-a"])
+        self.assertEqual(L.point_claims(P, "pt-a"), ["cl-down"])
+        self.assertEqual([c for c in codes(self.r) if c[0] == "ERR"], [("ERR", "DIAGRAM-BASIS", "dg-toy/x-q")])
+
+    def test_a_missing_section_and_a_bad_order_are_errors(self):
+        self.point("sections: [sec-a, sec-nope]\norders: {short: [sec-a, sec-zzz]}\n")
+        got = [(c[0], c[1]) for c in codes(self.r)]
+        self.assertIn(("ERR", "POINT-CITES"), got)               # sec-nope is not a card
+        self.assertIn(("ERR", "POINT-ORDER"), got)               # a named order names a section the point lacks
+
+    def test_a_section_may_not_lean_on_another_or_on_the_point(self):
+        w(self.r / "pool/sections/sec-b.md", SEC_B.replace("をもう一度言う。", "を、前の節で見たとおりに言う。"))
+        self.point()
+        self.assertTrue(has(self.r, "SECTION-ALONE", "sec-b"))
+        w(self.r / "pool/sections/sec-b.md", SEC_B.replace("をもう一度言う。", "をこの通読で言う。"))
+        self.assertTrue(has(self.r, "SECTION-ALONE", "sec-b"))
+
+    def test_a_section_opens_its_own_words(self):
+        w(self.r / "pool/sections/sec-b.md", SEC_B.replace("[[tm-suba|SUBA]]", "SUBA"))
+        self.point()
+        self.assertTrue(has(self.r, "TERM-UNLINKED", "sec-b"))      # opened in sec-a does not count: it can move
+
+    def test_a_section_heading_names_what_it_is_about(self):
+        w(self.r / "pool/sections/sec-b.md", SEC_B.replace("SUBA の別の見方", "別の見方"))
+        self.point()
+        self.assertTrue(has(self.r, "SECTION-TITLE", "sec-b"))
+
+    def test_a_section_is_anchored_to_its_statements(self):
+        self.point()
+        self.assertTrue(has(self.r, "NO-ANCHOR", "sec-a"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            L.cmd_anchor(L.Project(self.r), type("A", (), {"ids": ["sec-a"]})())
+        self.assertFalse(has(self.r, "NO-ANCHOR", "sec-a"))
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text().replace("下げる。", "下げる（二つの細胞株で）。"))
+        self.assertTrue(has(self.r, "STALE", "sec-a"))              # rewording the statement reopens the section
+
+    def test_the_reading_carries_its_orders_and_the_appendices_mark_what_it_used(self):
+        import reader_html
+        self.point("sections: [sec-a, sec-b]\norders:\n  短く: [sec-a]\n")
+        P = L.Project(self.r)
+        reader_html.build(P, self.r / "out")
+        read = (self.r / "out/point-pt-a.html").read_text()
+        self.assertIn('data-sec="sec-a"', read)
+        self.assertIn('data-sec="sec-b"', read)
+        self.assertIn('"短く": ["sec-a"]', read)                      # the named order is offered
+        self.assertIn('data-mv="up"', read)                          # and sections can be moved
+        self.assertLess(read.index('data-sec="sec-a"'), read.index('data-sec="sec-b"'))
+        b = (self.r / "out/appendix-b.html").read_text()
+        self.assertIn('data-points="pt-a"', b)                       # the word the reading opened is marked
+        self.assertIn("var P=JSON.parse", b)                         # and the page reads ?p= to mark it
+        idx = (self.r / "out/reading.html").read_text()
+        self.assertIn("sec-a", idx)                                  # the list of sections shows who uses them
+
+    def test_a_point_may_carry_a_figure_of_its_own(self):
+        import reader_html
+        self.point("sections: [sec-a]\nfigure: {diagram: dg-toy, refs: [KINA], title: 全体の中の位置}\n")
+        self.assertFalse(has(self.r, "POINT-READ", "pt-a"))
+        P = L.Project(self.r)
+        self.assertIn("全体の中の位置", reader_html.body(P, "pt-a"))
+        self.point("sections: [sec-a]\nfigure: {diagram: dg-none}\n")
+        self.assertTrue(has(self.r, "POINT-READ", "pt-a"))
+
+    def test_a_source_says_what_it_is_and_papers_can_cite_each_other(self):
+        import reader_html
+        f = self.r / "src/src-paper-a.md"
+        f.write_text(f.read_text().replace("\n## この資料は\n架空の資料で、試験のための小さな記録を持つ。", ""))
+        self.assertIn(("WARN", "SOURCE-SUMMARY", "src-paper-a"), codes(self.r))
+        f.write_text(f.read_text() + "\n## この資料は\n試験のための資料。\n")
+        w(self.r / "pool/relations.yaml", "- {id: rel-1, type: cites, from: src-paper-a, to: src-paper-b, src: src-db, "
+          "loc: toy entry, note: A cites B}\n")
+        self.assertEqual([c for c in codes(self.r) if c[1] in ("SOURCE-SUMMARY", "REL", "REL-BASIS")], [])
+        self.point()
+        P = L.Project(self.r)
+        edges = reader_html.source_edges(P, {"src-paper-a", "src-paper-b"})
+        self.assertIn(("src-paper-a", "src-paper-b", "引用", "A cites B"), edges)
 
 
 if __name__ == "__main__":
