@@ -21,6 +21,7 @@ import datetime
 import hashlib
 import json
 import math
+import functools
 import re
 import sys
 from pathlib import Path
@@ -1032,6 +1033,10 @@ def auto_interventions(P, dg):
     is drawn on that node, with the mechanism record as its (database) basis."""
     if not dg.get("auto_interventions"):
         return []
+    cache = P.__dict__.setdefault("_auto_iv_cache", {})       # one pass over every record per diagram, not per call
+    ck = (id(dg), len(P.records))
+    if ck in cache:
+        return cache[ck]
     by_gene = {}
     for nid, n in (dg.get("nodes") or {}).items():
         for g in node_genes(n):
@@ -1065,7 +1070,8 @@ def auto_interventions(P, dg):
         out.append({"id": f"x-{item}-{by_gene[gene]}", "item": item, "at": by_gene[gene], "basis": [rid], "auto": True,
                     "sources": [source], "main": main})
     claimed = {(el.get("item"), el.get("at")) for el in dg.get("interventions") or []}
-    return [el for el in out if (el["item"], el["at"]) not in claimed]
+    cache[ck] = [el for el in out if (el["item"], el["at"]) not in claimed]
+    return cache[ck]
 
 
 def diagram_elements(dg, P=None):
@@ -1465,11 +1471,16 @@ def explain_words(P):
     return sorted(set(out), key=len, reverse=True)
 
 
-def mentions(word, text):
+@functools.lru_cache(maxsize=None)
+def _mention_re(word):
     w = re.escape(str(word))
     if re.fullmatch(r"[\x00-\x7f]+", str(word)):
         w = r"(?<![A-Za-z0-9])" + w + r"(?![A-Za-z0-9])"
-    return re.search(w, text) is not None
+    return re.compile(w)
+
+
+def mentions(word, text):
+    return _mention_re(str(word)).search(text) is not None
 
 
 def levels(P):
