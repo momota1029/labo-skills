@@ -2140,5 +2140,38 @@ class ExtractTests(unittest.TestCase):
             srv.shutdown(); srv.server_close()
 
 
+class PathwayTableTests(unittest.TestCase):
+    """The pathways the statements' targets are in: a count of what the survey holds, with directions."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/claims/cl-kina.md", "---\nid: cl-kina\nkind: claim\nscope: {target: KINA}\nsupports: [a-1]\n---\n\n"
+          "## 文\nKINA を止めると下がる。\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_pathway_counts_the_statements_of_the_genes_it_holds(self):
+        import pathway_table
+        P = L.Project(self.r)
+        self.assertEqual(pathway_table.claim_genes(P, "cl-kina"), ["KINA"])
+        rows = {r["id"]: r for r in pathway_table.table(P, min_genes=1)}
+        self.assertIn("PW-1", rows)                                       # the toy pathway of the fixture holds KINA
+        self.assertEqual(rows["PW-1"]["claims"], ["cl-kina"])
+        self.assertEqual(sum(rows["PW-1"]["dirs"].values()), 1)           # one direction, that of its supporting record
+        self.assertEqual(pathway_table.table(P, min_genes=3), [])         # no pathway has three target genes here
+
+    def test_the_appendix_shows_a_table_only_when_a_pathway_has_two_target_genes(self):
+        import reader_html as RH
+        P = L.Project(self.r)
+        self.assertEqual(RH.pathway_section(P), "")
+        w(self.r / "pool/claims/cl-kinb.md", "---\nid: cl-kinb\nkind: claim\nscope: {target: KINB}\nsupports: [a-1]\n---\n\n"
+          "## 文\nKINB を止めると下がる。\n")
+        html = RH.pathway_section(L.Project(self.r))
+        self.assertIn("Toy cascade", html)
+        self.assertIn("a-pathways", html)
+
+
 if __name__ == "__main__":
     unittest.main()

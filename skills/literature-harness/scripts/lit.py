@@ -2174,6 +2174,16 @@ def closure(P, cid):
     return out
 
 
+def cmd_pathways(P, a):
+    import pathway_table
+    rows = pathway_table.table(P, a.min_genes)
+    print(f"{len(rows)} pathways touched by at least {a.min_genes} target genes of the statements")
+    for r in rows[:a.top]:
+        d = " ".join(f"{k}:{r['dirs'].get(k, 0)}" for k in pathway_table.DIRS)
+        print(f"  {r['id']:14} genes {len(r['genes']):3} statements {len(r['claims']):3}  {d}  {r['name']}")
+    return 0
+
+
 def cmd_closure(P, a):
     for cid in a.ids:
         d = closure(P, cid)
@@ -2767,6 +2777,8 @@ def main(argv=None):
     s.add_argument("--limit", type=int, default=40); s.add_argument("--reading-only", action="store_true")
     s = sub.add_parser("impact"); s.add_argument("ids", nargs="+")
     s = sub.add_parser("closure"); s.add_argument("ids", nargs="+")
+    s = sub.add_parser("pathways", help="pathways the statements' targets are in, with counts and directions")
+    s.add_argument("--min-genes", type=int, default=2); s.add_argument("--top", type=int, default=40)
     a = ap.parse_args(argv)
     if a.cmd == "init":
         cmd_init(a.root); return 0
@@ -2778,7 +2790,7 @@ def main(argv=None):
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
             "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "extract": cmd_extract,
             "new-section": cmd_new_section, "leak-check": cmd_leak_check, "impact": cmd_impact,
-            "closure": cmd_closure}[a.cmd](P, a)
+            "closure": cmd_closure, "pathways": cmd_pathways}[a.cmd](P, a)
 
 
 if __name__ == "__main__":

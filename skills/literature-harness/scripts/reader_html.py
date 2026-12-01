@@ -634,7 +634,37 @@ def appendix_a(P, U):
               + survey_html.queue_section(P).replace("<h2 ", "<h4 ").replace("</h2>", "</h4>")
               + survey_html.searches_section(P).replace("<h2 ", "<h4 ").replace("</h2>", "</h4>"))
     parts.append(fold("A.4　まだ言えていないこと・読む順・探し方の台帳", notyet, False, "a-gaps"))
+    pw = pathway_section(P)
+    if pw:
+        parts.append(pw)
     return "".join(parts)
+
+
+def pathway_section(P, top=60):
+    """A.5: the pathways the statements' targets are in, with how many statements and which way their records go."""
+    import pathway_table
+    rows = pathway_table.table(P, 2)
+    if not rows:
+        return ""
+    ja = {"down": "下がる", "up": "上がる", "none": "変わらない", "mixed": "条件による"}
+    lab = P.schema.get("direction_labels") or {}
+    ja.update({k: v for k, v in lab.items() if k in ja})
+    head = "".join(f"<th>{e(ja[k])}</th>" for k in pathway_table.DIRS)
+    trs = []
+    for r in rows[:top]:
+        det = ('<details><summary>' + f'{len(r["genes"])} 遺伝子・{len(r["claims"])} 件の文' + '</summary>'
+               + '<p class="note">遺伝子：' + "、".join(e(g) for g in r["genes"]) + '</p><p>文：'
+               + "、".join(f'<a href="#a-{e(c)}">{e(c)}</a>' for c in r["claims"]) + '</p></details>')
+        trs.append(f'<tr><td><a href="https://reactome.org/content/detail/{e(r["id"])}" target="_blank" rel="noopener">{e(r["name"])}</a>'
+                   f'<br><span class="note"><code>{e(r["id"])}</code></span></td><td>{len(r["genes"])}</td><td>{len(r["claims"])}</td>'
+                   + "".join(f'<td>{r["dirs"].get(k, 0)}</td>' for k in pathway_table.DIRS) + f'<td>{det}</td></tr>')
+    note = ('<p class="note">まとめの文が名指す標的を遺伝子にして、Reactome（データは CC0）の Pathway に当てた数え上げ。'
+            '遺伝子は多くの Pathway に入るので、Pathway の主張ではなく、この調べものが持っているものの集計。'
+            '向きは、その文の記録が測った読み出し（分化）が、操作で下がったか上がったか。操作が止める側か増やす側かは、'
+            '文ごとに違うので分けていない。</p>')
+    table = (f'<div class="tw"><table class="t"><tr><th>Pathway</th><th>遺伝子</th><th>文</th>{head}<th>中身</th></tr>'
+             + "".join(trs) + "</table></div>")
+    return fold(f"A.5　Pathway ごとの文の集計（{len(rows)} 本のうち上位 {min(top, len(rows))}）", note + table, False, "a-pathways")
 
 
 def term_entry(P, tid, U):
