@@ -107,14 +107,14 @@ def record_sharing(book, route, unit, checked):
         if path.read_text(encoding="utf-8") == content:
             return path
         raise bk.BookError(f"Sharing receipt {path.name} already exists; use a new unit name.")
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as stream:
-        staged = Path(stream.name)
-        try:
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False)
+    staged = Path(stream.name)
+    try:
+        with stream:
             stream.write(content)
-            stream.flush()
-            staged.replace(path)
-        finally:
-            staged.unlink(missing_ok=True)
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
     return path
 
 

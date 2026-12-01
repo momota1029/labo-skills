@@ -24,8 +24,11 @@ class RoundBudgetTest(unittest.TestCase):
             self.assertEqual(wait.effective_stop_at(policy, "run", 0), 81)
             self.assertEqual(wait.effective_stop_at(policy, "other", 20), 20)
             policy.write_text('{"run": 75.0}')
+            original = policy.stat()
             self.assertEqual(wait.effective_stop_at(policy, "run", 0), 75)
             policy.write_text('{"run": null}')
+            # Some filesystems report the same modification time for both writes.
+            os.utime(policy, ns=(original.st_atime_ns, original.st_mtime_ns))
             with self.assertRaises(ValueError):
                 wait.effective_stop_at(policy, "run", None)
 

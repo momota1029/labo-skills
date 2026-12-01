@@ -97,8 +97,7 @@ def weekly_policy_path(thread_id: str) -> Path | None:
     return Path(row[0]) / "local" / ".labo-weekly-policy.json"
 
 
-@lru_cache(maxsize=16)
-def load_weekly_policy(path: Path, _size: int, _modified: int) -> dict:
+def load_weekly_policy(path: Path) -> dict:
     values = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(values, dict):
         raise ValueError(f"週枠方針はスレッドIDごとのJSONオブジェクトで指定: {path}")
@@ -109,10 +108,9 @@ def effective_stop_at(policy: Path | None, thread_id: str, fallback: float | Non
     if policy is None:
         return fallback
     try:
-        info = policy.stat()
+        rules = load_weekly_policy(policy)
     except FileNotFoundError:
         return fallback
-    rules = load_weekly_policy(policy, info.st_size, info.st_mtime_ns)
     if thread_id not in rules:
         return fallback
     value = rules[thread_id]
