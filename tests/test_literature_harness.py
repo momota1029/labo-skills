@@ -1553,8 +1553,8 @@ class TermTests(unittest.TestCase):
         self.assertIn('<figure class="dgb" id="dg-dg-toy"', html)
         self.assertLess(html.index("まず"), html.index("figure class=\"dgb\""))
         self.assertLess(html.index("figure class=\"dgb\""), html.index('id="key-cl-down"'))
-        app_d = html[html.index("付録 D"):]
-        self.assertIn("もっと言うと", app_d)                                        # the long form, once
+        app_d = html[html.index('id="app-d"'):]
+        self.assertIn("くわしく", app_d)                                           # the long form, once
         self.assertIn("src-paper-a", app_d)
 
     def test_the_reading_says_what_it_shows_and_shows_what_it_says(self):
@@ -1629,6 +1629,126 @@ class WordingTests(unittest.TestCase):
         self.ledger("corpus:\n- {id: c, title: とある資料, url: https://example.org/, license: CC BY 4.0,"
                     " terms_url: https://example.org/terms, checked: 2026-12-01}\navoid: []\n")
         self.assertEqual([c for c in codes(self.r) if c[1] == "WORDING-CORPUS"], [])
+
+
+BASE = """---
+id: tm-base
+kind: term
+title: BASEWORD
+level: 前提
+sources: [src-paper-a]
+---
+## 説明
+一本の鎖としての基礎の語。
+"""
+
+UPPER = """---
+id: tm-upper
+kind: term
+title: UPPERWORD
+aliases: [upperword]
+level: 分野
+uses: [tm-base]
+sources: [src-paper-a]
+---
+## 説明
+BASEWORD の上に立つ語。
+"""
+
+
+class ReaderLadderTests(unittest.TestCase):
+    """The reader's ladder: words on a rung the reader already stands on need no explaining; the rest are
+    opened in place and listed rung by rung, each word after the words its explanation leans on, with a
+    small drawing where the shape matters."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        w(self.r / "pool/terms/tm-base.md", BASE)
+        w(self.r / "pool/terms/tm-upper.md", UPPER)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def point(self, title="UPPERWORD の話", assumed="", prose="UPPERWORD を言う。"):
+        w(self.r / "pool/points/pt-a.md",
+          "---\nid: pt-a\nkind: point\n" + assumed + "sections:\n"
+          f"- id: s1\n  title: {title}\n  main: [cl-down]\n  read:\n"
+          f"  - text: |-\n      {prose}\n  - {{claim: cl-down}}\n"
+          "---\n\n## 言いたいこと\ncompound-q は落とす。\n")
+
+    def cfg(self, body):
+        c = self.r / "harness.toml"
+        c.write_text(c.read_text() + body)
+
+    def test_a_word_is_explained_unless_the_reader_stands_on_its_rung(self):
+        self.point(prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
+        got = codes(self.r)
+        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), got)        # BASEWORD is used and not opened
+        self.cfg("\n[reader]\nlevels = [\"前提\", \"分野\"]\nassumed = [\"前提\"]\n")
+        self.assertNotIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))   # this reader knows the first rung
+
+    def test_a_point_may_speak_to_another_reader(self):
+        self.point(prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
+        self.assertIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))
+        self.point(assumed="reader: {assumed: [前提]}\n", prose="[[tm-upper|UPPERWORD]] を言う。そこは BASEWORD から始まる。")
+        self.assertNotIn(("WARN", "TERM-UNLINKED", "pt-a"), codes(self.r))
+
+    def test_the_appendix_goes_by_rung_and_never_names_a_word_before_it_is_explained(self):
+        import reader_html
+        self.point(prose="[[tm-upper|UPPERWORD]] を言う。")
+        html = reader_html.body(L.Project(self.r), "pt-a")
+        app = html[html.index('id="app-d"'):]
+        self.assertLess(app.index("BASEWORD"), app.index("UPPERWORD"))      # its prerequisite comes first
+        self.assertIn("この説明で使っている語", app)
+        self.cfg("\n[reader]\nlevels = [\"前提\", \"分野\"]\nassumed = [\"前提\"]\n")
+        html = reader_html.body(L.Project(self.r), "pt-a")
+        self.assertNotIn('id="d-tm-base"', html)                           # a rung the reader knows is left out
+
+    def test_explanations_that_lean_on_each_other_in_a_circle_are_flagged(self):
+        w(self.r / "pool/terms/tm-base.md", BASE.replace("一本の鎖としての基礎の語。", "UPPERWORD と同じ。")
+          .replace("sources:", "uses: [tm-upper]\nsources:"))
+        self.point()
+        got = codes(self.r)
+        self.assertTrue(any(c[1] == "TERM-ORDER" for c in got))
+        self.assertTrue(any(c[1] == "TERM-RUNG" for c in got))              # a first-rung word leans on a higher one
+
+    def test_a_section_heading_names_what_it_is_about(self):
+        self.point(title="止まる")
+        self.assertIn(("WARN", "POINT-TITLE", "pt-a"), codes(self.r))
+        self.point(title="UPPERWORD が働く")
+        self.assertNotIn("POINT-TITLE", [c[1] for c in codes(self.r)])
+
+    def test_a_drawing_is_made_of_shapes_and_stencils_the_project_declares(self):
+        import sketch
+        w(self.r / "pool/stencils.yaml", "pair:\n  parts:\n  - {kind: round, at: [-30, 0], w: 40, h: 20}\n"
+          "  - {kind: round, at: [30, 0], w: 40, h: 20}\n")
+        t = self.r / "pool/terms/tm-base.md"
+        t.write_text(BASE.replace("level: 前提", "level: 前提\nsketch: {size: [200, 80], parts: ["
+                                  "{stencil: pair, at: [100, 40], scale: 1.0}, {kind: dot, at: [100, 70]}]}"))
+        self.assertEqual([c for c in codes(self.r) if c[1] in ("TERM-SKETCH", "STENCIL")], [])
+        P = L.Project(self.r)
+        out = sketch.svg(P.terms["tm-base"].get("sketch"), P.stencils)
+        self.assertEqual(out.count("<rect"), 2)                              # the stencil became two shapes
+        self.assertIn("<circle", out)
+        t.write_text(BASE.replace("level: 前提", "level: 前提\nsketch: {size: [200, 80], parts: ["
+                                  "{stencil: nope, at: [1, 1]}, {kind: blob, at: [1, 1]}]}"))
+        got = [c for c in codes(self.r) if c[1] == "TERM-SKETCH"]
+        self.assertEqual(len(got), 2)                                        # an unknown stencil and an unknown shape
+
+    def test_a_shared_pool_of_terms_serves_several_projects(self):
+        shared = Path(os.path.realpath(self.tmp.name)) / "shared"
+        w(shared / "tm-shared.md", BASE.replace("tm-base", "tm-shared").replace("BASEWORD", "SHAREDWORD")
+          .replace("sources: [src-paper-a]", "sources: [src-elsewhere]"))
+        self.cfg(f"\n[terms]\nshared = \"{shared}\"\n")
+        P = L.Project(self.r)
+        self.assertIn("tm-shared", P.terms)
+        self.assertIn("tm-shared", P.shared_terms)
+        self.assertNotIn(("ERR", "TERM-SOURCE", "tm-shared"), codes(self.r))   # its source is kept with the pool
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ at most a few key statements, each with its point and **its own figure, zoomed o
 and the長い part in appendices. 付録 A is the whole map and the detailed reading (every statement of the
 section with the records behind it). 付録 B is what the statements say against what was actually done,
 row by row and typed, ending with everything the reading does not say outright. 付録 C draws how the
-sources relate to each other. 付録 D is the sources and their terms.
+sources relate to each other. 付録 D is what a newcomer needs to know, with a small drawing
+where the shape matters, and 付録 E is the sources and their terms.
 
 The order is the only thing a paper would have given for free: here it comes from the point itself, so
 the same cards make a different reader for every point. Built from the project; nothing is fetched."""
@@ -15,6 +16,7 @@ import re
 import diagram_svg
 import lit
 import prose
+import sketch
 import walk_html
 
 e = H.escape
@@ -55,6 +57,7 @@ figure.dgb figcaption{margin-top:4px}
 .terms dt{font-weight:600;margin-top:12px}
 .terms dd{margin:2px 0 0 0;font-size:13.5px;line-height:1.85;color:#333}
 .terms dd.more{color:#444;background:#f7f9fb;border-left:3px solid var(--acc);padding:6px 10px;margin-top:4px}
+.terms dd .skwrap{margin:4px 0}
 """ + prose.CSS
 
 KIND_ORDER = ["outside", "proxy", "choice", "match"]
@@ -323,32 +326,56 @@ def appendix_d(P, pid):
         f'<td>{e((P.sources.get(s) or {}).get("license"))}</td>'
         f'<td>{e(lit.DEPTH_JA.get(P.depth(s), P.depth(s)))}</td>'
         f'<td class="note">{e((P.sources.get(s) or {}).get("terms_url"))}</td></tr>' for s in srcs)
-    return (terms_html(P, pid)
-            + '<h4>資料</h4><table class="corr"><tr><th>資料</th><th>利用条件</th><th>読みの深さ</th>'
-              '<th>条件の出どころ</th></tr>' + rows + "</table>")
+    return ('<table class="corr"><tr><th>資料</th><th>利用条件</th><th>読みの深さ</th>'
+            '<th>条件の出どころ</th></tr>' + rows + "</table>")
 
 
 def terms_html(P, pid):
-    """The words this reading explains, in full: the short form opens in the text, the long form is here."""
+    """前提知識: every word this reading explains, in full — the drawing, the short form, the long form
+    and where we read it — rung by rung, and within a rung every word before the explanations that use
+    it, so the appendix reads from the top without a word nobody has explained. The rungs the point's
+    reader already stands on are left out."""
     pt = P.points[pid]
     text = lit.read_texts(lit.point_sections(P, pt)) + "\n" + "\n".join(str(v) for v in pt.secs.values())
-    used = [t for t in P.terms if t in {m.group(1).strip() for m in lit.LINK_RE.finditer(text)}]
+    linked = [m.group(1).strip() for m in lit.LINK_RE.finditer(text)]
+    known = lit.assumed(P, pt)
+    used, todo = [], [t for t in linked if t in P.terms]
+    while todo:                               # a word used inside an explanation belongs here too
+        tid = todo.pop(0)
+        if tid in used:
+            continue
+        used.append(tid)
+        todo += [u for u in (P.terms[tid].get("uses") or []) if u in P.terms]
+    used = [t for t in lit.term_order(P, used) if lit.term_level(P, P.terms[t]) not in known]
     if not used:
-        return ""
-    parts = ['<h4>用語</h4><p class="note">本文では語のところで開く。ここは同じ説明の一覧で、'
-             '読んだ先と、もっと言うとどうなるかを付けてある。</p><dl class="terms">']
-    for tid in used:
-        t = P.terms[tid]
-        srcs = [s for s in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
-        where = "、".join((P.sources.get(s) or {}).get("title") or
-                          ((P.sources.get((P.records.get(s) or {}).get("src")) or {}).get("title") or s)
-                          for s in srcs)
-        parts.append(f'<dt id="d-{e(tid)}">{e(t.get("title") or tid)}</dt>'
-                     f'<dd>{e(t.secs.get("説明") or "")}</dd>'
-                     + (f'<dd class="more">{e(t.secs.get("もっと言うと"))}</dd>'
-                        if t.secs.get("もっと言うと") else "")
-                     + (f'<dd class="note">読んだ先：{e(where)}</dd>' if where else ""))
-    return "".join(parts) + "</dl>"
+        return '<p class="note">この通読の読者は、ここで説明する語をすでに知っている前提で書いてある。</p>'
+    parts = ['<p class="note">本文では語のところで開く。ここは同じ説明を、知っておく順に並べたもの。'
+             '上から読めば、まだ説明していない語は出てこない。</p>']
+    for level in lit.levels(P):
+        ids = [t for t in used if lit.term_level(P, P.terms[t]) == level]
+        if not ids:
+            continue
+        parts.append(f'<h4>{e(level)}<span class="note">（{len(ids)} 語）</span></h4><dl class="terms">')
+        for tid in ids:
+            t = P.terms[tid]
+            srcs = [x for x in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
+            where = "、".join((P.sources.get(x) or {}).get("title") or
+                             ((P.sources.get((P.records.get(x) or {}).get("src")) or {}).get("title") or x)
+                             for x in srcs)
+            uses = [u for u in (t.get("uses") or []) if u in P.terms]
+            fig = sketch.figure(t.get("sketch"), P.stencils, t.get("caption"),
+                                aria=str(t.get("title") or tid)) if t.get("sketch") else ""
+            parts.append(f'<dt id="d-{e(tid)}">{e(t.get("title") or tid)}</dt>'
+                         + (f"<dd>{fig}</dd>" if fig else "")
+                         + f'<dd>{e(t.secs.get("説明") or "")}</dd>'
+                         + (f'<dd class="more"><b>くわしく</b>　{e(t.secs.get("もっと言うと"))}</dd>'
+                            if t.secs.get("もっと言うと") else "")
+                         + (f'<dd class="note">この説明で使っている語：'
+                            + "、".join(f'<a href="#d-{e(u)}">{e(P.terms[u].get("title") or u)}</a>' for u in uses)
+                            + "</dd>" if uses else "")
+                         + (f'<dd class="note">読んだ先：{e(where)}</dd>' if where else ""))
+        parts.append("</dl>")
+    return "".join(parts)
 
 
 def body(P, pid):
@@ -364,7 +391,8 @@ def body(P, pid):
             + f'<details class="app" id="app-b"><summary>付録 B　言っていること と 実際にやったこと'
               f'（{len(lit.outside_rows(P, cids))} 行が一致でない）</summary>{appendix_b(P, pid)}</details>'
             + f'<details class="app" id="app-c"><summary>付録 C　資料どうしの関係</summary>{appendix_c(P, pid)}</details>'
-            + f'<details class="app" id="app-d"><summary>付録 D　資料と利用条件</summary>{appendix_d(P, pid)}</details>'
+            + f'<details class="app" id="app-d"><summary>付録 D　前提知識と用語</summary>{terms_html(P, pid)}</details>'
+            + f'<details class="app" id="app-e"><summary>付録 E　資料と利用条件</summary>{appendix_d(P, pid)}</details>'
             + "</div>")
 
 

@@ -7,6 +7,8 @@ import html as H
 import itertools
 import re
 
+import sketch
+
 e = H.escape
 
 CSS = """
@@ -23,9 +25,11 @@ CSS = """
      border-radius:4px;padding:4px 9px;margin:3px 0 3px 4px;font-size:13.5px;line-height:1.8;
      font-family:system-ui,sans-serif;vertical-align:top}
 .tmd .more{color:var(--mute)}
+.tmu{display:block;margin-top:4px;font-size:12px;color:var(--mute)}
+.tmd .skwrap{margin:6px 0 2px}
 .pr .miss{color:var(--bad)}
 @media (max-width:600px){.pr{font-size:15.5px;line-height:1.95}.tmd{margin-left:0}}
-"""
+""" + sketch.CSS
 
 _N = itertools.count(1)
 
@@ -37,20 +41,27 @@ def term_word(P, tid):
     return (t.get("title") or t.fm.get("word") or tid) if t is not None else tid
 
 
-def term_html(P, tid, shown=None):
-    """A term read in place: the word, and its explanation opening beside it. No script: a hidden
-    checkbox opens it, so the page works as a plain file as well as under `serve`."""
+def term_html(P, tid, shown=None, depth=0):
+    """A term read in place: the word, its explanation, a small drawing when the card has one, and the
+    words that explanation itself leans on, each of which opens the same way (one level deep)."""
     t = P.terms.get(tid)
     if t is None:
         return f'<span class="miss">[[{e(tid)}]]</span>'
     word = shown or term_word(P, tid)
     say = t.secs.get("説明") or t.secs.get("Explanation") or ""
-    more = f' <a class="more" href="#d-{e(tid)}">もっと言うと（付録 D）</a>' \
+    more = f' <a class="more" href="#d-{e(tid)}">くわしくは付録 D</a>' \
         if (t.secs.get("もっと言うと") or t.secs.get("More")) else ""
+    fig = sketch.figure(t.get("sketch"), getattr(P, "stencils", {}), t.get("caption"),
+                        aria=str(t.get("title") or tid)) if t.get("sketch") else ""
+    uses = ""
+    if depth < 1:
+        inner = [term_html(P, u, depth=depth + 1) for u in (t.get("uses") or []) if u in P.terms]
+        if inner:
+            uses = '<span class="tmu">この説明で使っている語：' + "・".join(inner) + "</span>"
     k = f"tmk{next(_N)}"
     return (f'<span class="tm"><input type="checkbox" class="tmck" id="{k}">'
             f'<label for="{k}">{e(word)}</label>'
-            f'<span class="tmd">{e(say)}{more}</span></span>')
+            f'<span class="tmd">{e(say)}{more}{fig}{uses}</span></span>')
 
 
 def html(P, text, known=None, *, terms=True, href=None):

@@ -60,7 +60,8 @@ pool/map.yaml         overview map: nodes, bands, edges with a basis
 pool/vocab.yaml       canonical names and aliases per field
 pool/anchors.yaml     fingerprints each summary, marker, point or route section was written against
 pool/points/*.md      言いたいこと: one line, its sections, their prose and the statements each places
-pool/terms/*.md       用語: one word explained in our own words, with where we read it
+pool/terms/*.md       用語: one word explained in our own words, its rung, what it leans on, a drawing
+pool/stencils.yaml    型紙: a field's shapes, built from the harness's geometry
 pool/wording.yaml     言い方の表: the corpus of the field, what to avoid, what it says instead
 route/<slug>/route.yaml  sections and items of one question; `lead`/`after` are the glue, `diagram` draws one
 search/<id>.yaml      search ledger, with a local ids file
@@ -588,9 +589,19 @@ statement, so it is written once; a point only chooses which statements are key.
 
 `L read-point` (or `html`) writes `point-<id>.html`: the main text with one cropped figure per key
 statement, then 付録 A (the map and the detailed reading), 付録 B (said against done, typed, ending with
-everything not 一致), 付録 C (how the sources relate) and 付録 D (sources and terms).
+everything not 一致), 付録 C (how the sources relate) 付録 D (what a newcomer needs, rung by rung) and 付録 E (sources and terms).
 
 ### 用語: words the reader may not have
+
+```toml
+[reader]
+audience = "生命科学を学び始めた数学者"   # who the reading is for (free text, shown nowhere but kept)
+levels = ["前提", "分野"]                 # rungs, first rung first; a card with no level sits on the last
+assumed = []                              # rungs the reader already stands on (a point may override)
+
+[terms]
+shared = "/…/shared-terms"                # optional: cards and stencils.yaml kept between projects
+```
 
 ```yaml
 ---
@@ -599,22 +610,46 @@ kind: term
 title: ブロモドメイン          # the word as the reader meets it
 aliases: [bromodomain, …]     # other ways it is written
 covers: [BET, BRD3]           # vocabulary entries this card explains
+level: 分野                   # a rung of [reader].levels
+uses: [tm-domain, tm-histone] # the words its 説明 leans on: opened inside this one, read before it
 sources: [src-…, …]           # where we read it: an open database entry or a paper taken in
+sketch: {size: [360, 110], parts: [{stencil: protein, at: [180, 50]}, {kind: dot, at: [180, 80]}]}
+caption: 一本のタンパク質（ポケットにアセチル基が入る）
 ---
 ## 説明
-two or three sentences: what the thing is, and what it does in this project's story.
+two or three sentences: what the thing is, and what it does in this project's story. It must stand
+alone: every word it uses is either on a rung the reader knows or in `uses`.
 
 ## もっと言うと
-optional: the part only some readers want.
+optional: the long form, shown in 付録 D.
 ```
 
-`[[tm-id]]` or `[[tm-id|書き方]]` anywhere in our text opens the explanation in place; 付録 D lists the
-same cards with their long form and their source. `TERM-TEXT` (no 説明), `TERM-SOURCE` (no source, or one
-that is neither a source card nor a record), `TERM-TWICE` (two cards claiming one word), `TERM-LINK` (a
-link inside an explanation, which does not open), `TERM-UNDEFINED` (a word of the project's vocabulary
-used with no card) and `TERM-UNLINKED` (a card the reading never opens). `[reader].explain_roles` chooses
-which roles of `pool/vocab.yaml` are watched (all of them by default) and `[reader].require_terms = false`
-turns the last two off. `L terms` lists the cards, where they are read, and the words still without one.
+`[[tm-id]]` or `[[tm-id|書き方]]` anywhere in our text opens the explanation in place, with its drawing and
+the words under it (`uses`, one level deep); 付録 D lists the cards rung by rung and, within a rung, every
+word before the explanations that use it (a cycle is `TERM-ORDER`). Checks: `TERM-TEXT` (no 説明),
+`TERM-SOURCE`, `TERM-LEVEL`, `TERM-USES` (unknown card), `TERM-RUNG` (leans on a higher rung),
+`TERM-CHAIN` (the short form names a word `uses` omits), `TERM-ORDER`, `TERM-TWICE`, `TERM-LINK` (a link
+inside an explanation, which does not open), `TERM-SKETCH`, `STENCIL`, `TERM-SHARED`, `TERM-UNDEFINED`
+(a word of the project's vocabulary used with no card) and `TERM-UNLINKED` (a card the reading never
+opens; none for a rung in `assumed`). `[reader].explain_roles` chooses which roles of `pool/vocab.yaml`
+are watched and `[reader].require_terms = false` turns the last two off. `L terms` lists the cards.
+
+`pool/stencils.yaml` names the shapes of a field out of the harness's geometry
+(`rect round ellipse line wave spiral dot arrow brace text`):
+
+```yaml
+protein:
+  label_at: [0, 4]            # where a label given at the call goes, relative to the stencil
+  parts:
+  - {kind: wave, at: [-150, 0], len: 300, amp: 4}
+  - {kind: round, at: [-55, 0], w: 70, h: 30, fill: "#fdf3e3"}
+```
+
+Coordinates are relative to the stencil's centre and scale with `scale`; a stencil may use another. A
+drawing is our own picture of an idea and is not evidence; a drawing that makes a claim about the
+subject is a diagram card.
+
+A section heading must contain a name (a term, an item, a vocabulary entry): `POINT-TITLE`.
 
 ### 言い方の表: writing the way the field writes
 

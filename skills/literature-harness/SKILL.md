@@ -170,27 +170,47 @@ for free — comes from the point, so the same cards make a different reading fo
 - **付録 C**: the sources themselves as a figure — the same data reported twice (`same_data_as`), stated
   relations between works, records that contradict each other, and sources that merely look at the same
   thing. A survey's weight depends on this and the pathway map says nothing about it.
-- **付録 D**: the words this reading explains, in full, and the sources — their licences, how deeply they
-  were read and where their terms were checked.
+- **付録 D**: what a newcomer needs, rung by rung, each word after the words its explanation leans on, with
+  its drawing, the long form and where it was read; the rungs the point's reader already stands on are left
+  out.
+- **付録 E**: the sources, their licences, how deeply they were read and where their terms were checked.
 
 `read-point` writes these pages; `walk.html` is the workbench for finding a point: pick a target, a compound, a direction, a system or a
 mark, reorder, and when a combination reads well, turn it into a point card.
 
-### Words the reader may not have
+### Who the reading is for, and the words it must explain
 
-`pool/terms/<id>.md` (`kind: term`) explains one word in our own words: `## 説明` (two or three sentences:
-what the thing is and what it does in this project's story) and an optional `## もっと言うと` for the part
-only some readers want. The card declares the ways the word is written (`title`, `aliases`) and the
-vocabulary entries it stands for (`covers`), and `sources` says where we read it — an openly licensed
-database entry or a paper we have taken in; a card with no source is warned about (`TERM-SOURCE`), one
-with no explanation is an error (`TERM-TEXT`), and two cards claiming the same word collide
-(`TERM-TWICE`). `[[tm-id]]` or `[[tm-id|書き方]]` in any of our text — a point's prose, a route's glue, a
-statement's note — **opens the explanation where the word stands**, and 付録 D lists the same explanations
-with their long form and where they came from. The check reads the prose as the reader sees it: a word of
-the project's own vocabulary used with no card is `TERM-UNDEFINED`, and a word that has a card the reading
-never opens is `TERM-UNLINKED` (`[reader].explain_roles` chooses which roles' vocabulary is watched,
-`[reader].require_terms = false` turns both off). `terms` lists the cards, where they are read and the
-words still without one.
+A reading is written for someone, and the harness asks the project to say who. `[reader]` declares a
+ladder of rungs (`levels`, from what a newcomer needs first to what only this subject uses) and the
+rungs the reader already stands on (`assumed`); a point may speak to another reader with
+`reader: {assumed: [...]}` in its front matter. The same cards then give a reading for a newcomer and
+another for an expert, and no word is silently left unexplained for the one who does not know it.
+
+`pool/terms/<id>.md` (`kind: term`) explains one word in our own words: `## 説明` (the short form,
+which must stand alone) and an optional `## もっと言うと` (the long form, for the appendix). Front
+matter: `title`, `aliases`, `covers` (vocabulary entries it stands for), `level` (a rung),
+`uses` (the words its short form leans on, so that opening a word opens the words under it), `sources`
+(where we read it), and optionally `sketch` and `caption`. `[[tm-id]]` or `[[tm-id|書き方]]` in any of
+our text opens the explanation where the word stands. The checks: `TERM-TEXT`, `TERM-SOURCE`,
+`TERM-LEVEL`, `TERM-TWICE`; `TERM-CHAIN` (a short form names another word and `uses` does not say so),
+`TERM-RUNG` (a rung's explanation leans on a higher rung), `TERM-ORDER` (explanations that lean on each
+other in a circle, so none can be read first); `TERM-UNDEFINED` (a word of the project's vocabulary used
+with no card) and `TERM-UNLINKED` (a card the reading never opens — once per card, for every rung the
+reader does not stand on). `[reader].require_terms = false` turns the last two off; `terms` lists the
+cards and the words still without one.
+
+**Drawings.** A card may carry `sketch`: a small figure of what the thing looks like, drawn by the
+harness from geometry only (`rect round ellipse line wave spiral dot arrow brace text`). Shapes that mean
+something in a field are **stencils**, declared in the project's `pool/stencils.yaml` (and a shared
+`stencils.yaml`) and called as `{stencil: name, at: [x, y], scale: s}`. A drawing is our own picture of an
+idea — not a figure from a source and not evidence; a drawing that claims something about the subject is
+a diagram card, which the checks hold to records. `TERM-SKETCH` and `STENCIL` flag what cannot be drawn.
+
+**Shared words.** `[terms].shared` names a directory of term cards (and `stencils.yaml`) kept between
+projects, so a first-rung word is written once; its sources are kept with the pool.
+
+**Headings.** A section heading names what is at stake: one that contains none of the words we explain,
+no item and no vocabulary entry is `POINT-TITLE` — 「止まる」 does not say what stops.
 
 ### Writing the way the field writes
 

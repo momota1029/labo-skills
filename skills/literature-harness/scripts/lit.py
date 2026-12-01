@@ -164,8 +164,20 @@ class Project:
         for p in sorted(self.root.glob("pool/points/*.md")):
             self._card(p, self.points, ("point",))
         self.terms = {}       # 用語: a word the reader may not have, explained in our own words
+        self.shared_terms = set()
+        shared = self.shared_dir()
+        if shared is not None:     # words several projects explain the same way, written once
+            for p in sorted(shared.glob("*.md")):
+                self._card(p, self.terms, ("term",))
+            self.shared_terms = set(self.terms)
         for p in sorted(self.root.glob("pool/terms/*.md")):
             self._card(p, self.terms, ("term",))
+        self.stencils = {}    # named drawings of what a field's shapes are, for the small sketches
+        for f in ([shared / "stencils.yaml"] if shared is not None else []) + [self.root / "pool/stencils.yaml"]:
+            try:
+                self.stencils.update(load_yaml(f, {}) or {})
+            except yaml.YAMLError as e:
+                self.errors.append(("ERR", "PARSE", f.name, str(e)))
         self.records, self.record_file = {}, {}
         for p in sorted(self.root.glob("pool/records/*.yaml")):
             try:
@@ -222,6 +234,18 @@ class Project:
         if c.id != p.stem:
             self.errors.append(("ERR", "ID-FILE", p.stem, f"id {c.id!r} differs from the file name"))
         into[c.id] = c
+
+    def shared_dir(self):
+        """`[terms].shared`: a directory of term cards (and stencils.yaml) shared between projects."""
+        v = (self.cfg.get("terms") or {}).get("shared")
+        if not v:
+            return None
+        p = Path(v)
+        p = p if p.is_absolute() else (self.root / p).resolve()
+        if not p.is_dir():
+            self.errors.append(("ERR", "TERM-SHARED", str(v), "共有の用語置き場がない"))
+            return None
+        return p
 
     def path(self, key, default):
         v = (self.cfg.get("paths") or {}).get(key, default)
@@ -1395,21 +1419,120 @@ def mentions(word, text):
     return re.search(w, text) is not None
 
 
+def levels(P):
+    """The reader's ladder, from what a newcomer needs first to what only this subject uses.
+    `[reader].levels` names it; a card without a level sits on the last rung."""
+    return list(reader_cfg(P, "levels", None) or ["前提", "分野"])
+
+
+def term_level(P, t):
+    return str(t.get("level") or levels(P)[-1])
+
+
+def assumed(P, pt=None):
+    """The rungs the reader already stands on, so their words need not be opened. A point may speak to
+    a different reader than the project's (`reader: {assumed: [...]}` in its front matter)."""
+    base = list(reader_cfg(P, "assumed", []) or [])
+    if pt is not None and isinstance(pt.get("reader"), dict) and "assumed" in pt.get("reader"):
+        base = list(pt.get("reader").get("assumed") or [])
+    return set(base)
+
+
+def term_order(P, ids):
+    """Terms in the order a newcomer reads them: by rung, and within a rung every word an explanation
+    uses before the explanation that uses it."""
+    ids = [i for i in dict.fromkeys(ids) if i in P.terms]
+    rank = {lv: n for n, lv in enumerate(levels(P))}
+    out, seen = [], set()
+
+    def visit(i, path=()):
+        if i in seen or i in path:
+            return
+        for u in P.terms[i].get("uses") or []:
+            if u in ids:
+                visit(u, path + (i,))
+        seen.add(i)
+        out.append(i)
+
+    for i in sorted(ids, key=lambda i: (rank.get(term_level(P, P.terms[i]), 99),
+                                         str(P.terms[i].get("title") or i))):
+        visit(i)
+    return sorted(out, key=lambda i: (rank.get(term_level(P, P.terms[i]), 99), out.index(i)))
+
+
+def uses_cycles(P):
+    """Explanations that lean on each other in a circle: neither can be read first."""
+    found, state = [], {}
+
+    def walk(i, stack):
+        state[i] = 1
+        for u in P.terms[i].get("uses") or []:
+            if u not in P.terms:
+                continue
+            if state.get(u) == 1:
+                cyc = stack[stack.index(u):] + [u] if u in stack else [i, u]
+                found.append(cyc)
+            elif state.get(u) is None:
+                walk(u, stack + [u])
+        state[i] = 2
+
+    for i in P.terms:
+        if state.get(i) is None:
+            walk(i, [i])
+    return found
+
+
 def check_terms(P, E):
-    """用語: a word is explained in our own words, in one place, with where we read it."""
+    """用語: a word is explained in our own words, in one place, with where we read it; a word an
+    explanation leans on is itself explained, the explanations can be read in some order, and a
+    drawing is drawable."""
+    import sketch
+    words = term_words(P)
+    ladder = levels(P)
+    known = assumed(P)
     for tid, t in P.terms.items():
         if not (t.secs.get("説明") or t.secs.get("Explanation")):
             E.append(("ERR", "TERM-TEXT", tid, "用語の札には ## 説明 がいる"))
-        for s in ("説明", "もっと言うと", "Explanation", "More"):
-            for m in LINK_RE.finditer(t.secs.get(s) or ""):
+        if term_level(P, t) not in ladder:
+            E.append(("ERR", "TERM-LEVEL", tid, f"level は {'・'.join(ladder)} のどれか（[reader].levels）"))
+        for sec in ("説明", "もっと言うと", "Explanation", "More"):
+            for m in LINK_RE.finditer(t.secs.get(sec) or ""):
                 E.append(("WARN", "TERM-LINK", tid,
-                          f"説明の中の [[{m.group(1)}]] は開かない（説明は語そのものを言い切る）"))
-        srcs = [s for s in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
+                          f"説明の中の [[{m.group(1)}]] は開かない（説明で使う語は uses に書く）"))
+        uses = list(t.get("uses") or [])
+        for u in uses:
+            if u not in P.terms:
+                E.append(("ERR", "TERM-USES", tid, f"{u} は用語の札ではない"))
+            elif u == tid:
+                E.append(("ERR", "TERM-USES", tid, "自分自身は使えない"))
+            elif term_level(P, P.terms[u]) in ladder and term_level(P, t) in ladder \
+                    and ladder.index(term_level(P, P.terms[u])) > ladder.index(term_level(P, t)):
+                E.append(("WARN", "TERM-RUNG", tid,
+                          f"{u} は {term_level(P, P.terms[u])} の語。{term_level(P, t)} の説明が上の段の語に頼っている"))
+        mine = [str(t.get("title") or "")] + [str(a) for a in (t.get("aliases") or [])]
+        text = str(t.secs.get("説明") or t.secs.get("Explanation") or "")   # the short form stands alone
+        for w, other in sorted(words.items()):
+            if other == tid or other in uses or term_level(P, P.terms[other]) in known:
+                continue
+            if mentions(w, text) and not any(mentions(w, x) for x in mine):
+                E.append(("WARN", "TERM-CHAIN", tid,
+                          f"説明が「{w}」を使っている（uses に {other} を足すと、そこでも開く）"))
+        if t.get("sketch") is not None:
+            for msg in sketch.problems(t.get("sketch"), P.stencils):
+                E.append(("ERR", "TERM-SKETCH", tid, msg))
+        srcs = [x for x in list(t.get("sources") or []) + ([t.get("src")] if t.get("src") else [])]
         if not srcs:
             E.append(("WARN", "TERM-SOURCE", tid, "この説明をどこで読んだのか（sources）がない"))
-        for s in srcs:
-            if s not in P.sources and s not in P.records:
-                E.append(("ERR", "TERM-SOURCE", tid, f"{s} は資料でも記録でもない"))
+        for x in srcs:
+            if x not in P.sources and x not in P.records and tid not in P.shared_terms:
+                E.append(("ERR", "TERM-SOURCE", tid, f"{x} は資料でも記録でもない"))
+    for cyc in uses_cycles(P):
+        E.append(("WARN", "TERM-ORDER", cyc[0],
+                  "説明が輪になっていて、どれから読めばよいか決まらない: " + " → ".join(cyc)))
+    for name, st in (P.stencils or {}).items():
+        parts = st.get("parts") if isinstance(st, dict) else st
+        for msg in sketch.problems({"parts": parts}, P.stencils):
+            E.append(("ERR", "STENCIL", str(name), msg))
     owners = {}
     for tid, t in P.terms.items():
         for w in [t.get("title"), t.get("word")] + list(t.get("aliases") or []) + list(t.get("covers") or []):
@@ -1424,6 +1547,35 @@ def shown_text(text):
     """The text as the reader sees it: `[[id|書き方]]` leaves the 書き方, `[[id]]` leaves nothing, so a
     word inside an id is not mistaken for a word in the prose."""
     return LINK_RE.sub(lambda m: (m.group(0).split("|")[1][:-2] if "|" in m.group(0) else " "), str(text or ""))
+
+
+def names_in_play(P):
+    """Every name the reader could be told about: the words we explain, the items, and the project's
+    own vocabulary. A heading that contains none of them says nothing about what it is about."""
+    out = set(term_words(P))
+    for it in P.items or []:
+        if isinstance(it, dict) and it.get("name"):
+            out.add(str(it["name"]))
+    for role, fam in (P.vocab or {}).items():
+        for name, v in (fam or {}).items():
+            out.add(str(name))
+            out |= {str(a) for a in ((v or {}).get("aliases") or [])}
+    return {w for w in out if len(str(w)) >= 2}
+
+
+def check_point_titles(P, pid, secs, E):
+    """A section heading names what is at stake. 「止まる」 does not say what stops."""
+    names = names_in_play(P)
+    for s in secs:
+        title = str(s.get("title") or "")
+        if not title.strip():
+            E.append(("WARN", "POINT-TITLE", pid, f"{s['id']}: 見出しがない"))
+            continue
+        if not any(mentions(w, title) for w in names):
+            roles = "・".join(str((P.schema.get("role_labels") or {}).get(r, r)) for r in P.schema.get("roles") or [])
+            E.append(("WARN", "POINT-TITLE", pid,
+                      f"{s['id']}: 見出し「{title}」が何の話か言っていない（"
+                      + (f"{roles}の名前か、" if roles else "") + "説明した語を入れる）"))
 
 
 def check_point_prose(P, pid, pt, secs, E):
@@ -1469,10 +1621,16 @@ def check_point_prose(P, pid, pt, secs, E):
     rest = text                      # a word inside a term already opened here is explained already
     for w in sorted((w for w, tid in words.items() if tid in linked), key=len, reverse=True):
         rest = rest.replace(w, "□")
+    known = assumed(P, pt)
+    bare = {}
     for w, tid in sorted(words.items()):
+        if term_level(P, P.terms[tid]) in known:
+            continue
         if mentions(w, rest) and tid not in linked:
-            E.append(("WARN", "TERM-UNLINKED", pid,
-                      f"「{w}」を使っているのに {tid} を開いていない（[[{tid}]] で説明が出る）"))
+            bare.setdefault(tid, []).append(w)
+    for tid, ws in bare.items():
+        E.append(("WARN", "TERM-UNLINKED", pid,
+                  f"{'・'.join(f'「{w}」' for w in ws[:4])}を使っているのに {tid} を開いていない（[[{tid}]] で説明が出る）"))
     for w in explain_words(P):
         if w in words or not mentions(w, rest):
             continue
@@ -1526,6 +1684,7 @@ def check_points(P, E):
         if hidden:
             E.append(("WARN", "POINT-AGAINST", pid,
                       "逆の記録がある文を引いているのに、逆の側に触れていない: " + "、".join(hidden[:5])))
+        check_point_titles(P, pid, secs, E)
         check_point_prose(P, pid, pt, secs, E)
         anchored(P, pid, [c for c in says + list(pt.get("against", [])) if c in P.claims], E)
 
