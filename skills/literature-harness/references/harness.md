@@ -647,6 +647,19 @@ not said outright and what shows the opposite, followed by the point card that w
 `[reader].extract_by = ["target"]` makes an extract for every value of the roles named, `extract-<role>-<value>.html`,
 for reading without `serve`. **There is no default; ask the user which roles first** and declare only those.
 
+### Pathway: what the statements' targets are in
+`pathway_table.py` puts the statements and the pathways together. A statement's target stands for genes (the
+family in `vocab.yaml`); the project's `pathways` records (Reactome, from the genes' UniProt entries, fetched
+with `fetch.py`) say which pathways each gene is in. For every pathway: the genes among the statements'
+targets, the statements about them, and which way their records go — split by whether the statement's
+operation **reduces** or **raises** its target (read from the intervention: a list item by what the vendor and
+ChEMBL say it does, any other by its name and the note in `vocab.yaml`; unknown ones are counted apart). It
+is a count of what the survey holds, not a claim about the pathway: a gene sits in many pathways and the same
+statement is counted in each. `lit.py pathways` prints it; A.5 of the first appendix shows it, with a matrix of
+pathways by target genes and a switch that hides pathways named for a disease, a mutation, an infection or an
+immune cell. When pathways exist, they are also a facet of 通読（一部抜粋） (`pathway`, the most-cited ones that are not
+disease-named; list it in `[reader].extract_by` to make a page for each).
+
 ### Rows of 付録 A: said against done
 
 | type | meaning | where it comes from |

@@ -52,7 +52,24 @@ def facet_labels(P):
                        ("class", "分類"), ("source", "資料")])
     if list_classes(P):
         out = OrderedDict([("list", f"一覧での{rl.get(key, key)}")] + list(out.items()))
+    if pathway_index(P)[1]:
+        out["pathway"] = "Pathway（Reactome）"
     return out
+
+
+def pathway_index(P, top=80):
+    """({gene: [pathway id]}, {pathway id: name}) for the pathways worth asking for: the most-cited ones that are
+    not named for a disease, a mutation or an immune cell (the survey is about muscle cells)."""
+    def make():
+        import pathway_table as PT
+        rows = [r for r in PT.table(P, 2) if not PT.is_disease(r["name"])][:top]
+        genes, names = {}, {}
+        for r in rows:
+            names[r["id"]] = r["name"]
+            for g in r["genes"]:
+                genes.setdefault(g, []).append(r["id"])
+        return genes, names
+    return _memo(P, "_x_pwindex", make)
 
 
 def list_classes(P):
@@ -87,6 +104,15 @@ def claim_row(P, cid, steps=None):
     f = {k: list(v) for k, v in walk_html.claim_facets(P, cid).items()}
     c = P.claims[cid]
     f["class"] = [lit.classify(P, c.fm)]
+    pg, pn = pathway_index(P)
+    if pn:
+        import pathway_table as PT
+        ids = []
+        for g in PT.claim_genes(P, cid):
+            for pid in pg.get(g, []):
+                if pid not in ids:
+                    ids.append(pid)
+        f["pathway"] = ids
     lc = list_classes(P)
     if lc:
         names = list_names(P)
@@ -147,6 +173,8 @@ def value_label(P, facet, v):
         return R.src_label(P, v)
     if facet == "item":
         return R.item_name(P, v)
+    if facet == "pathway":
+        return pathway_index(P)[1].get(v, v)
     return v
 
 
@@ -156,7 +184,7 @@ def parse(query):
     if isinstance(query, str):
         query = U.parse_qs(query)
     q = {k: ([v] if isinstance(v, str) else list(v)) for k, v in dict(query).items()}
-    req = {k: [x for x in q.get(k, []) if x] for k in ("list", "target", "item", "system", "direction", "class", "source")}
+    req = {k: [x for x in q.get(k, []) if x] for k in ("pathway", "list", "target", "item", "system", "direction", "class", "source")}
     req["q"] = " ".join(q.get("q", [])).strip()
     req["order"] = (q.get("order") or [""])[0]
     return {k: v for k, v in req.items() if v}
@@ -183,7 +211,7 @@ def select(P, req, rows):
     out = []
     ws = req.get("q", "").split()
     for cid, f in rows.items():
-        if any(not matches(P, k, req[k], f.get(k) or []) for k in ("list", "target", "item", "system", "direction", "class", "source")
+        if any(not matches(P, k, req[k], f.get(k) or []) for k in ("pathway", "list", "target", "item", "system", "direction", "class", "source")
                if req.get(k)):
             continue
         if ws:

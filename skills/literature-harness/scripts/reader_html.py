@@ -641,30 +641,46 @@ def appendix_a(P, U):
 
 
 def pathway_section(P, top=60):
-    """A.5: the pathways the statements' targets are in, with how many statements and which way their records go."""
-    import pathway_table
-    rows = pathway_table.table(P, 2)
+    """A.5: the pathways the statements' targets are in, with how many statements and which way their records go,
+    split by whether the operation reduces or raises the target; a matrix of pathways by target genes; and a switch
+    that hides the pathways named for a disease, a mutation or an immune cell."""
+    import pathway_table as PT
+    rows = PT.table(P, 2)
     if not rows:
         return ""
     ja = {"down": "下がる", "up": "上がる", "none": "変わらない", "mixed": "条件による"}
     lab = P.schema.get("direction_labels") or {}
     ja.update({k: v for k, v in lab.items() if k in ja})
-    head = "".join(f"<th>{e(ja[k])}</th>" for k in pathway_table.DIRS)
+    n_dis = sum(1 for r in rows if PT.is_disease(r["name"]))
+    shown = rows[:top]
+    head2 = "".join(f'<th colspan="3">{e(PT.OP_JA[op])}</th>' for op in PT.OPS) + '<th rowspan="2">操作が分からない</th>'
+    head3 = "".join(f"<th>{e(ja[k])}</th>" for _ in PT.OPS for k in ("down", "up", "mixed"))
     trs = []
-    for r in rows[:top]:
+    for r in shown:
         det = ('<details><summary>' + f'{len(r["genes"])} 遺伝子・{len(r["claims"])} 件の文' + '</summary>'
                + '<p class="note">遺伝子：' + "、".join(e(g) for g in r["genes"]) + '</p><p>文：'
                + "、".join(f'<a href="#a-{e(c)}">{e(c)}</a>' for c in r["claims"]) + '</p></details>')
-        trs.append(f'<tr><td><a href="https://reactome.org/content/detail/{e(r["id"])}" target="_blank" rel="noopener">{e(r["name"])}</a>'
-                   f'<br><span class="note"><code>{e(r["id"])}</code></span></td><td>{len(r["genes"])}</td><td>{len(r["claims"])}</td>'
-                   + "".join(f'<td>{r["dirs"].get(k, 0)}</td>' for k in pathway_table.DIRS) + f'<td>{det}</td></tr>')
+        dis = PT.is_disease(r["name"])
+        cells = "".join(f'<td>{r["by_op"][op].get(k, 0)}</td>' for op in PT.OPS for k in ("down", "up", "mixed"))
+        trs.append(f'<tr class="pwr{" pwd" if dis else ""}"><td><a href="https://reactome.org/content/detail/{e(r["id"])}" target="_blank" rel="noopener">{e(r["name"])}</a>'
+                   + (' <span class="chip">疾患・変異・免疫</span>' if dis else "")
+                   + f'<br><span class="note"><code>{e(r["id"])}</code></span></td><td>{len(r["genes"])}</td><td>{len(r["claims"])}</td>'
+                   + cells + f'<td>{r["op_unknown"]}</td><td>{det}</td></tr>')
     note = ('<p class="note">まとめの文が名指す標的を遺伝子にして、Reactome（データは CC0）の Pathway に当てた数え上げ。'
             '遺伝子は多くの Pathway に入るので、Pathway の主張ではなく、この調べものが持っているものの集計。'
-            '向きは、その文の記録が測った読み出し（分化）が、操作で下がったか上がったか。操作が止める側か増やす側かは、'
-            '文ごとに違うので分けていない。</p>')
-    table = (f'<div class="tw" style="overflow-x:auto"><table class="t"><tr><th>Pathway</th><th>遺伝子</th><th>文</th>{head}<th>中身</th></tr>'
-             + "".join(trs) + "</table></div>")
-    return fold(f"A.5　Pathway ごとの文の集計（{len(rows)} 本のうち上位 {min(top, len(rows))}）", note + table, False, "a-pathways")
+            '向きは、その文の記録が測った読み出し（分化）が下がったか上がったか。操作が止める側か増やす側かは、'
+            '介入の名前と、売り手と ChEMBL の説明から機械的に分けた（分からないものは右端）。'
+            '同じ文が、遺伝子の入る複数の Pathway に数えられる。</p>')
+    sw = (f'<p><label><input type="checkbox" id="pwhide" checked> 疾患・変異・免疫の名前の Pathway（{n_dis} 本）を隠す</label></p>'
+          '<script>(function(){var c=document.getElementById("pwhide");if(!c)return;function f(){document.querySelectorAll("tr.pwd").forEach'
+          '(function(r){r.hidden=c.checked})}c.addEventListener("change",f);f()})();</script>')
+    mat = PT.matrix_svg(P, rows)
+    matrix = ('<h4>Pathway と標的遺伝子</h4><p class="note">縦が Pathway（疾患・変異・免疫の名前のものを除く上位）、横が文の標的の遺伝子。'
+              '色は、その遺伝子についての文の向き（赤：下がる、青：上がる、灰：条件による、薄い灰：変わらない）。</p>'
+              f'<div style="overflow-x:auto">{mat}</div>') if mat else ""
+    table = (f'<div class="tw" style="overflow-x:auto"><table class="t"><tr><th rowspan="2">Pathway</th><th rowspan="2">遺伝子</th>'
+             f'<th rowspan="2">文</th>{head2}<th rowspan="2">中身</th></tr><tr>{head3}</tr>' + "".join(trs) + "</table></div>")
+    return fold(f"A.5　Pathway ごとの文の集計（{len(rows)} 本のうち上位 {min(top, len(rows))}）", note + matrix + sw + table, False, "a-pathways")
 
 
 def term_entry(P, tid, U):

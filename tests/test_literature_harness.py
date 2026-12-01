@@ -2049,6 +2049,17 @@ class ExtractTests(unittest.TestCase):
         rows = {c: extract.claim_row(P, c) for c in P.claims}
         self.assertTrue(extract.select(P, extract.parse("list=CLASS-V"), rows))
 
+    def test_a_pathway_is_a_facet_when_two_target_genes_share_it(self):
+        import extract
+        w(self.r / "pool/claims/cl-kina.md", "---\nid: cl-kina\nkind: claim\nscope: {target: KINA}\nsupports: [a-1]\n---\n\n## 文\nKINA を止めると下がる。\n")
+        w(self.r / "pool/claims/cl-kinb.md", "---\nid: cl-kinb\nkind: claim\nscope: {target: KINB}\nsupports: [a-1]\n---\n\n## 文\nKINB を止めると下がる。\n")
+        P = L.Project(self.r)
+        self.assertIn("pathway", extract.facet_labels(P))
+        rows = {c: extract.claim_row(P, c) for c in P.claims}
+        got = extract.select(P, extract.parse("pathway=PW-1"), rows)
+        self.assertEqual(set(got), {"cl-kina", "cl-kinb"})
+        self.assertEqual(extract.value_label(P, "pathway", "PW-1"), "Toy cascade")
+
     def test_a_request_may_name_a_thing_by_another_name_it_has(self):
         import extract, walk_html
         w(self.r / "pool/terms/tm-suba.md", TERM.replace("aliases: [substrate-a]", "aliases: [substrate-a, 基質エー]"))
@@ -2171,6 +2182,29 @@ class PathwayTableTests(unittest.TestCase):
         html = RH.pathway_section(L.Project(self.r))
         self.assertIn("Toy cascade", html)
         self.assertIn("a-pathways", html)
+
+    def test_an_operation_is_read_from_the_intervention_and_a_disease_pathway_can_be_told(self):
+        import pathway_table as PT
+        self.assertTrue(PT.is_disease("Signaling by BRAF and RAF1 fusions"))
+        self.assertTrue(PT.is_disease("Neutrophil degranulation"))
+        self.assertFalse(PT.is_disease("PIP3 activates AKT signaling"))
+        P = L.Project(self.r)
+        w(self.r / "pool/vocab.yaml", "intervention:\n  kina-sirna: {note: \"KINA の siRNA\"}\n  kina-oe: {note: \"KINA の過剰発現\"}\n"
+          "  mystery: {note: \"よく分からない\"}\ntarget:\n  KINA: {keys: [KINA]}\n")
+        P = L.Project(self.r)
+        self.assertEqual(PT.operation_of(P, "kina-sirna"), "reduce")
+        self.assertEqual(PT.operation_of(P, "kina-oe"), "increase")
+        self.assertIsNone(PT.operation_of(P, "mystery"))
+
+    def test_the_matrix_draws_a_cell_for_each_gene_in_a_pathway(self):
+        import pathway_table as PT
+        w(self.r / "pool/claims/cl-kinb.md", "---\nid: cl-kinb\nkind: claim\nscope: {target: KINB}\nsupports: [a-1]\n---\n\n"
+          "## 文\nKINB を止めると下がる。\n")
+        P = L.Project(self.r)
+        svg = PT.matrix_svg(P, PT.table(P, 2))
+        self.assertIn("<svg", svg)
+        self.assertIn("KINA", svg)
+        self.assertIn("KINB", svg)
 
 
 if __name__ == "__main__":
