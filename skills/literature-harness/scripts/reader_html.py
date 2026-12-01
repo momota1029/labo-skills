@@ -662,7 +662,7 @@ def pathway_section(P, top=60):
             '遺伝子は多くの Pathway に入るので、Pathway の主張ではなく、この調べものが持っているものの集計。'
             '向きは、その文の記録が測った読み出し（分化）が、操作で下がったか上がったか。操作が止める側か増やす側かは、'
             '文ごとに違うので分けていない。</p>')
-    table = (f'<div class="tw"><table class="t"><tr><th>Pathway</th><th>遺伝子</th><th>文</th>{head}<th>中身</th></tr>'
+    table = (f'<div class="tw" style="overflow-x:auto"><table class="t"><tr><th>Pathway</th><th>遺伝子</th><th>文</th>{head}<th>中身</th></tr>'
              + "".join(trs) + "</table></div>")
     return fold(f"A.5　Pathway ごとの文の集計（{len(rows)} 本のうち上位 {min(top, len(rows))}）", note + table, False, "a-pathways")
 
