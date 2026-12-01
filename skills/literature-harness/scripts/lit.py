@@ -272,10 +272,17 @@ class Project:
                 if rid not in self.superseded and (kind is None or r.get("kind") == kind)}
 
     def item(self, iid):
-        for it in self.items or []:
-            if isinstance(it, dict) and it.get("id") == iid:
-                return it
-        return None
+        """The item with this id. An index is built on first use (a scan per call made a page of
+        some hundred statements take a minute); it is rebuilt when the list of items changes."""
+        items = self.items or []
+        idx = getattr(self, "_item_index", None)
+        if idx is None or idx[0] is not items or idx[1] != len(items):
+            idx = (items, len(items), {})
+            for it in items:
+                if isinstance(it, dict) and it.get("id") is not None:
+                    idx[2].setdefault(it["id"], it)
+            self._item_index = idx
+        return idx[2].get(iid)
 
     # ---- genes, highlight sets and links
     def item_genes(self, it):

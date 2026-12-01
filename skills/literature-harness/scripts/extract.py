@@ -312,9 +312,16 @@ def sort_sections(P, secs, key, steps):
 
 
 # ------------------------------------------------------------------ the result
+def _memo(P, name, make):
+    """Computed once per loaded project (a server answers many requests from one load)."""
+    if not hasattr(P, name):
+        setattr(P, name, make())
+    return getattr(P, name)
+
+
 def assemble(P, req, steps=None, rows=None):
-    steps = steps if steps is not None else walk_html.walk_data(P)
-    rows = rows if rows is not None else {c: claim_row(P, c, steps) for c in P.claims}
+    steps = steps if steps is not None else _memo(P, "_x_steps", lambda: walk_html.walk_data(P))
+    rows = rows if rows is not None else _memo(P, "_x_rows", lambda: {c: claim_row(P, c, steps) for c in P.claims})
     avail = available_orders(P, steps)
     order = req.get("order") if req.get("order") in avail else "given"
     chosen = select(P, req, rows)
