@@ -18,8 +18,8 @@ EQ_LABEL = re.compile(r"eq:[a-zA-Z0-9][a-zA-Z0-9:._-]*\Z")
 TEX_REF = re.compile(r"\\(cref|Cref|eqref|ref|pageref)\*?\{([^{}]+)\}")
 
 FIELDS = {
-    "A1": ("definition", "notation"), "A2": ("hypotheses", "conclusion"),
-    "A3": ("steps",), "A4": ("setting", "verification"), "A5": ("question", "solution"),
+    "A1": ("definition", "notation"), "A2": ("hypotheses", "conclusion", "application"),
+    "A3": ("overview", "pattern", "steps"), "A4": ("setting", "verification"), "A5": ("question", "solution"),
     "A6": ("convention",), "B5": ("endpoint", "known", "conventions", "reader"),
 }
 
@@ -157,18 +157,20 @@ def tex_cards(book, cards, equations):
     return result
 
 
-def reference_directory_tex(statements, equations, *, language="ja", hierarchical=True):
+def reference_directory_tex(statements, equations, *, language="ja", hierarchical=True,
+                            statement_columns=3):
     ja = language == "ja"
     heading = "chapter" if hierarchical else "section"
     groups = (
-        ("定義・定理・演習一覧" if ja else "Definitions, theorems and exercises", statements),
-        ("数式番号一覧" if ja else "Equation numbers", equations),
+        (("定義・定理・演習一覧" if ja else "Definitions, theorems and exercises"),
+         statements, statement_columns),
+        (("数式番号一覧" if ja else "Equation numbers"), equations, 3),
     )
     result = []
-    for title, entries in groups:
+    for title, entries, columns in groups:
         if entries:
             result.extend((rf"\{heading}*{{{title}}}", rf"\addcontentsline{{toc}}{{{heading}}}{{{title}}}",
-                           r"\begin{multicols}{3}"))
+                           rf"\begin{{multicols}}{{{columns}}}"))
             result.extend(rf"\noindent\cref{{{label}}}\par" for label in entries)
             result.append(r"\end{multicols}")
     return "\n".join(result) + "\n"

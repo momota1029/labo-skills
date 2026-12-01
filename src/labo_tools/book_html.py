@@ -77,6 +77,17 @@ def build_page(book: Book, route: str, slice_: str | None = None) -> str:
     res = check(book, route)
     stale = {w.split()[1].rstrip(":") for w in res["warnings"] if w.startswith("STALE")}
     shown = {e["id"] for e in view}
+    mapped_sources = {}
+    for mapping in book.cards.values():
+        if mapping.kind == "C2":
+            for target in mapping.meta.get("maps_to") or ():
+                if isinstance(target, dict) and target.get("card") in shown:
+                    mapped_sources.setdefault(target["card"], []).append((mapping, target))
+    patterned_proofs = {}
+    for cid in dict.fromkeys(e["id"] for e in seq):
+        card = book.cards[cid]
+        if card.kind == "A3" and card.meta.get("proves") and card.sections.get("pattern"):
+            patterned_proofs.setdefault(card.meta["proves"], []).append(card)
     node_ids = [e["id"] for e in view if book.cards[e["id"]].kind in NODE_KINDS]
     requires = {n: [r for r in book.node_requires(n) if r in node_ids] for n in node_ids}
     depth = _depths(node_ids, requires)
@@ -94,6 +105,16 @@ def build_page(book: Book, route: str, slice_: str | None = None) -> str:
     def chip(x):
         return f'<a class="chip" href="#{x}">{x}</a>' if x in shown else f'<span class="chip off">{x}</span>'
 
+    def source_rows(entries):
+        rows = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            source = book.cards.get(entry.get("src"))
+            title = (source.sections.get("biblio") or source.meta.get("title")) if source else entry.get("src")
+            rows.append(" · ".join(dict.fromkeys(str(part) for part in (title, entry.get("loc")) if part)))
+        return rows
+
     arts, current = [], None
     for e in view:
         c = book.cards[e["id"]]
@@ -105,9 +126,10 @@ def build_page(book: Book, route: str, slice_: str | None = None) -> str:
                 f'<span class="badge s-{c.meta.get("status", "none")}">{c.meta.get("status", "")}</span>')
         if c.id in stale:
             head += ' <span class="badge stale">STALE</span>'
+        sections = c.template.required + c.template.optional + (("body", "本文", ""),) if c.template else ()
+        sections = sorted(sections, key=lambda section: section[0] not in ("application", "overview", "pattern"))
         body = "".join(f'<div class="sec"><h4>{_html.escape(ja)}</h4>{_text(c.sections[k])}</div>'
-                       for k, ja, _en in (c.template.required + c.template.optional + (("body", "本文", ""),) if c.template else ())
-                       if k in c.sections)
+                       for k, ja, _en in sections if k in c.sections)
         rel = []
         reqs = book.node_requires(c.id) if c.kind in NODE_KINDS else c.requires
         if reqs:
@@ -119,13 +141,37 @@ def build_page(book: Book, route: str, slice_: str | None = None) -> str:
                 rel.append(f"{key}: " + chip(c.meta[key]))
         if c.meta.get("between"):
             rel.append("between: " + " ".join(chip(x) for x in c.meta["between"]))
-        src = "; ".join(f"{s.get('src', '')} {s.get('loc', '')}" for s in c.meta.get("sources") or [] if isinstance(s, dict))
-        search = _html.escape((c.id + " " + str(c.meta.get("title", "")) + " " + c.body).lower())
+        proofs = patterned_proofs.get(c.id, ())
+        if proofs:
+            rel.append("証明の手筋 " + "、".join(
+                _html.escape(proof.sections["pattern"]) + " " + chip(proof.id) for proof in proofs))
+        sources = source_rows(c.meta.get("sources") or ())
+        source_html = []
+        attribution = c.meta.get("source_attribution")
+        if attribution:
+            source_html.append(f'<p>{_html.escape(str(attribution))}</p>')
+        if sources:
+            source_html.append("<ul>" + "".join(f'<li>{_html.escape(row)}</li>' for row in sources) + "</ul>")
+        for mapping, target in mapped_sources.get(c.id, ()):
+            rows = source_rows(mapping.meta.get("sources") or ())
+            if not rows:
+                continue
+            note = str(target.get("diff") or target.get("relation") or "")
+            sources.extend([note, *rows])
+            title = str(mapping.meta.get("title") or mapping.id)
+            source_html.append(f'<p>{_html.escape(title)} <code>{_html.escape(mapping.id)}</code></p>'
+                               f'<p>{_html.escape(note)}</p><ul>'
+                               + "".join(f'<li>{_html.escape(row)}</li>' for row in rows) + "</ul>")
+        references = ('<details class="card-sources"><summary>文献・該当箇所</summary>' + "".join(source_html) + '</details>'
+                      if source_html else "")
+        search = _html.escape(" ".join((c.id, str(c.meta.get("title", "")), c.body,
+                                       str(attribution or ""), *sources,
+                                       *(proof.sections["pattern"] for proof in proofs))).lower())
         arts.append(
             f'<article id="{c.id}" class="card k-{c.kind}" data-kind="{c.kind}" data-status="{c.meta.get("status", "")}" '
             f'data-search="{search}"><header><h3>{c.id}</h3><div class="title">{_html.escape(str(c.meta.get("title", "")))}</div>'
             f'<div>{head}</div></header><div class="meta">fingerprint <code>{c.fingerprint()}</code>'
-            f'{" · source " + _html.escape(src) if src else ""}</div>{body}<div class="rel">{"<br>".join(rel)}</div></article>')
+            f'</div>{body}{references}<div class="rel">{"<br>".join(rel)}</div></article>')
     kinds = sorted({e_kind for e_kind in (book.cards[e["id"]].kind for e in view)})
     payload = json.dumps({"nodes": nodes, "edges": edges, "sections": titles, "kinds": kinds},
                          ensure_ascii=False).replace("</", "<\\/")
@@ -182,7 +228,7 @@ svg text{font:11px monospace;pointer-events:none}svg g.n{cursor:pointer}svg g.n 
 svg .dim{opacity:.12}svg line{stroke:#888;stroke-width:1}svg line.hl{stroke:#e07b39;stroke-width:2}
 </style></head><body>
 <header class="top"><b>%TITLE%</b>
-<input type="text" id="q" placeholder="search cards">
+<input type="search" id="q" placeholder="カード名・手筋・文献" aria-label="カード検索">
 <span id="kindbox"></span>
 <label>graph <select id="mode"><option value="card">cards</option><option value="section">sections</option></select></label>
 <label>highlight <select id="hl"><option value="closure">prerequisites</option><option value="impact">dependents</option></select></label>
@@ -196,7 +242,7 @@ const COL={A1:'#cfe0ff',A2:'#fbd9bd',A4:'#c8ecc9',A5:'#c8ecc9',A6:'#e6c8f0'};
 const kinds=new Set(D.kinds);
 const kb=document.getElementById('kindbox');
 D.kinds.forEach(k=>{const l=document.createElement('label');l.innerHTML='<input type="checkbox" checked data-k="'+k+'"> '+k+' ';kb.appendChild(l)});
-function visible(c){const q=document.getElementById('q').value.toLowerCase();return kinds.has(c.dataset.kind)&&c.dataset.search.includes(q)}
+function visible(c){const words=document.getElementById('q').value.toLowerCase().trim().split(/\s+/);return kinds.has(c.dataset.kind)&&words.every(word=>c.dataset.search.includes(word))}
 function refresh(){document.querySelectorAll('.card').forEach(c=>c.style.display=visible(c)?'':'none')}
 document.getElementById('q').addEventListener('input',refresh);
 kb.addEventListener('change',e=>{const k=e.target.dataset.k;e.target.checked?kinds.add(k):kinds.delete(k);refresh()});
