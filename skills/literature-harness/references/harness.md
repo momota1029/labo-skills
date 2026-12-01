@@ -624,6 +624,29 @@ and `?sections=a,b` open a reading in a given order.
 records show the opposite direction under the same key (the key roles of `[schema]`: subject, system,
 readout). `null` records are the statement's limits (`null_of`), listed beside it in 付録 A, not against it.
 
+### 通読（一部抜粋）
+
+```sh
+L extract --keys                                  # the facets and values, and the orders this project can give
+L extract --where target=p38 --where direction=down [--q WORD] [--order upstream] [--out FILE]
+L new-section --claim cl-… [--id sec-…]           # the draft of a section for a statement (never overwrites)
+```
+
+`serve` also answers `/extract?target=p38&direction=down&q=washout&order=conflict` and the tab page
+`extract.html` is the form for it. Facets: one per role the schema declares (key role → `target`, subject →
+`item`, context → `system`, labelled by `[schema.role_labels]`), `direction`, `class`, `source`. A value of
+the key role stands for its family (`P.key_members`), and a word of the request also finds the other names a
+term card gives it. Orders: `given`, `upstream` (figures), `conflict`, `strong`, `easy` (words on more than
+one rung), `newest` (sources with a year); an order the project cannot give is ignored.
+
+The page is a reading in the shared layout with no 言いたいこと, a lead saying what was asked and how much
+answers, the sections in order — cards as they are, and for a statement no section carries a 簡易 section
+(`bare: true`: statement, 要点, figure, note, words opened in place, nothing new) — and the usual tail: what is
+not said outright and what shows the opposite, followed by the point card that would keep it. Nothing is saved.
+
+`[reader].extract_by = ["target"]` makes an extract for every value of the roles named, `extract-<role>-<value>.html`,
+for reading without `serve`. **There is no default; ask the user which roles first** and declare only those.
+
 ### Rows of 付録 A: said against done
 
 | type | meaning | where it comes from |

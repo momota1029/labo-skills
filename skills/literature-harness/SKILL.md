@@ -199,11 +199,31 @@ working page** (`point-<id>.html`), and three appendices that belong to the whol
   depth and where the terms were read — then the relations as a figure (the same data, citation,
   contradiction, the same compound or system, the same references) and a compound × paper table.
 
+### 通読（一部抜粋）: a reading assembled from a request
+
+A point is a reading someone stands behind. An **extract** is what you get by saying what you want to see —
+the tab 通読（一部抜粋） (`extract.html`, `lit.py extract`, and `/extract?…` under `serve`). It selects
+statements by the facets the project's schema offers (each role it declared, labelled by `role_labels`,
+plus direction, class 共通 / 条件つき / 食い違い / 単独 and source; a family of the key role takes its
+members), and by words (a word also finds the other names a 用語 card gives it). The sections whose key
+statements match are used as they are; for a matching statement no section carries, a **簡易** section is
+drawn from its card — the statement, its 要点, its figure, its note and the words it uses opened in place,
+with no new text. The order is chosen from those the data supports: along the map (when there are figures),
+conflicts first, strongest first, easiest first (when words span rungs), newest sources first (when sources
+have a year), or the cards' own order. The extract claims nothing — no 言いたいこと — says what was asked and
+how many statements and sections answer, and closes with what it does not say outright and what shows the
+opposite, computed as for any reading. A good extract is promoted: the page prints the point's card
+(`sections: […]`) and `new-section --claim cl-…` writes the draft of a section for a 簡易 one — a place to
+write, which the checks do not pass until it is written.
+
+**Ask before pre-generating.** Extracts can be made ahead for every value of a role so that they read
+without `serve` (`[reader].extract_by = ["target"]`). There is no default: when starting a project ask the
+user which roles, if any, to make them for, and write only those. A project that declares none still has
+the tab and the live route.
+
 A reading opens an appendix with `?p=<point>`, and the appendix colours what that reading used, can show
-only that and links back to the reading alone. The tab row (通読 | 付録 A | 付録 B | 付録 C) is on the working
-page and the appendices. `walk.html` is the workbench for
-finding a point: pick a target, a compound, a direction, a system or a mark, reorder, and when a
-combination reads well, turn it into a point card.
+only that and links back to the reading alone. The tab row (通読 | 通読（一部抜粋） | 付録 A | 付録 B | 付録 C) is
+on the working page and the appendices. The old workbench (`walk.html`) is the extract tab now.
 
 Relations between sources (`pool/relations.yaml`, each stating where it is read) include `cites`; a
 citation index such as OpenAlex gives the references of each paper, and both direct citations and shared

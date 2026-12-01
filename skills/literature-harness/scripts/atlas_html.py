@@ -351,7 +351,6 @@ def build(P, out, route=None):
     pages = []
     global NAV
     EXTRA_NAV[:] = ([("reading.html", "通読")] if P.points else []) + \
-        ([("walk.html", "通読を組む")] if P.diagrams and P.claims else []) + \
         ([(f"read-{n}.html", "読み物" if len(P.routes) == 1 else f"読み物：{n}") for n in P.routes]) + \
         ([("diagrams.html", "図")] if P.diagrams else []) + \
         ([("vendor.html", "保存")] if (P.cfg.get("vendor") or {}).get("dir") else [])
@@ -383,8 +382,9 @@ def build(P, out, route=None):
         import read_html
         pages += read_html.build(P, out)
     if P.diagrams and P.claims:
-        import walk_html
-        pages += walk_html.build(P, out)
+        import reader_html
+        (out / "walk.html").unlink(missing_ok=True)       # the workbench became 通読（一部抜粋）
+        pages += reader_html.build(P, out)
     # records
     rows = []
     for rid, r in sorted(P.records.items(), key=lambda kv: (P.record_file[kv[0]].name, kv[0])):

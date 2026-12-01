@@ -52,8 +52,13 @@ def handler(root, out, token):
                 f = f / "index.html"
             if f.suffix == ".html":
                 rebuild()
-            if f.suffix == ".html" and f.is_file():
-                html = f.read_text(encoding="utf-8")
+            live = None
+            if path == "/extract":          # a reading assembled from the request, not read from a file
+                import extract
+                P = lit.Project(root)
+                live, _res = extract.page(P, extract.parse(urlparse(self.path).query))
+            if live is not None or (f.suffix == ".html" and f.is_file()):
+                html = live if live is not None else f.read_text(encoding="utf-8")
                 if self.authed():
                     html = html.replace("</head>", vendor_html.token_script(token) + "</head>", 1)
                 if atlas_html._comment_script:

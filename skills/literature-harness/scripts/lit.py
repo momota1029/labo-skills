@@ -1372,7 +1372,8 @@ def outside_rows(P, cids):
 
 def _section(sid, d, card, note=""):
     return {"id": sid, "title": d.get("title") or "", "main": list(d.get("main") or []),
-            "also": list(d.get("also") or []), "read": read_of(d), "card": card, "note": note}
+            "also": list(d.get("also") or []), "read": read_of(d), "card": card,
+            "note": note or str(d.get("note") or ""), "bare": bool(d.get("bare"))}
 
 
 def point_sections(P, pt, order=None):
@@ -2656,6 +2657,44 @@ def cmd_terms(P, a):
     return 0
 
 
+def cmd_extract(P, a):
+    """通読（一部抜粋）: assemble a reading from a request and write it (a paper in the shared layout)."""
+    import extract
+    import walk_html
+    steps = walk_html.walk_data(P)
+    rows = {c: extract.claim_row(P, c, steps) for c in P.claims}
+    if a.keys:
+        for f, cnt in extract.facet_values(P, rows).items():
+            print(f"{extract.facet_labels(P)[f]} ({f}): " + "、".join(
+                f"{extract.value_label(P, f, v)}({n})" for v, n in cnt.most_common(40)))
+        print("並び：" + "、".join(f"{k}={extract.ORDER_LABELS[k]}" for k in extract.available_orders(P, steps)))
+        return 0
+    req = {}
+    for w in a.where or []:
+        k, _, v = w.partition("=")
+        req.setdefault(k, []).append(v)
+    if a.q:
+        req["q"] = [a.q]
+    if a.order:
+        req["order"] = [a.order]
+    html, res = extract.page(P, extract.parse(req), steps, rows)
+    out = Path(a.out) if a.out else P.path("out", "out") / "extract-ask.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    print(f"{out}  文 {len(res['chosen'])} 件・節 {len(res['sections']) - len(res['bare'])}・簡易 {len(res['bare'])}"
+          f"　{extract.describe(P, res['req'], res['order'])}")
+    return 0
+
+
+def cmd_new_section(P, a):
+    """The draft of a section for a statement, to be written by the author."""
+    import extract
+    if a.claim not in P.claims:
+        print(f"{a.claim}: まとめの文ではない"); return 1
+    print(extract.new_section(P, a.claim, a.id))
+    return 0
+
+
 def cmd_read_point(P, a):
     """The reader: one reading per 言いたいこと, and the three appendices (全体マップ, 前提知識, 資料)."""
     import reader_html
@@ -2706,6 +2745,9 @@ def main(argv=None):
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8766)
     s.add_argument("--no-build", action="store_true")
     s = sub.add_parser("read"); s.add_argument("--route"); s.add_argument("--out")
+    s = sub.add_parser("extract"); s.add_argument("--where", action="append", metavar="FACET=VALUE")
+    s.add_argument("--q"); s.add_argument("--order"); s.add_argument("--out"); s.add_argument("--keys", action="store_true")
+    s = sub.add_parser("new-section"); s.add_argument("--claim", required=True); s.add_argument("--id")
     s = sub.add_parser("read-point"); s.add_argument("--id"); s.add_argument("--out")
     s = sub.add_parser("terms")
     s = sub.add_parser("wording"); s.add_argument("--limit", type=int, default=40)
@@ -2723,7 +2765,8 @@ def main(argv=None):
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
-            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "leak-check": cmd_leak_check, "impact": cmd_impact,
+            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "extract": cmd_extract,
+            "new-section": cmd_new_section, "leak-check": cmd_leak_check, "impact": cmd_impact,
             "closure": cmd_closure}[a.cmd](P, a)
 
 

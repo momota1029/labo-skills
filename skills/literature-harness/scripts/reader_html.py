@@ -93,9 +93,14 @@ body.onlyused .ap [data-points]:not(.used){display:none}
 """ + prose.CSS
 
 KIND_ORDER = ["outside", "proxy", "choice", "match"]
-TAB_LABELS = [("reading", "通読"), ("a", "付録 A　全体マップ"), ("b", "付録 B　前提知識"),
-              ("c", "付録 C　資料どうしの関係")]
-FILES = {"a": "appendix-a.html", "b": "appendix-b.html", "c": "appendix-c.html"}
+TAB_LABELS = [("reading", "通読"), ("extract", "通読（一部抜粋）"), ("a", "付録 A　全体マップ"),
+              ("b", "付録 B　前提知識"), ("c", "付録 C　資料どうしの関係")]
+FILES = {"extract": "extract.html", "a": "appendix-a.html", "b": "appendix-b.html", "c": "appendix-c.html"}
+
+
+def pq(pid):
+    """`?p=<point>` when a reading is the source of the visit; nothing for an extract (it has no id)."""
+    return f"?p={pid}" if pid else ""
 
 
 def tabs(current, pid=None):
@@ -104,7 +109,8 @@ def tabs(current, pid=None):
     q = f"?p={pid}" if pid else ""
     out = []
     for k, label in TAB_LABELS:
-        href = (f"point-{pid}.html" if pid else "reading.html") if k == "reading" else FILES[k] + q
+        href = (f"point-{pid}.html" if pid else "reading.html") if k == "reading" else \
+            FILES[k] + (q if k != "extract" else "")
         cur = ' aria-current="page"' if k == current else ""
         out.append(f'<a class="tab" id="tab-{k}" href="{href}"{cur}>{label}</a>')
     return f'<div class="view-nav" role="navigation" aria-label="読み方">{"".join(out)}</div>'
@@ -281,14 +287,14 @@ def key_block(P, cid, steps, pid):
             f' <code>{e(cid)}</code></div>'
             f'<div class="txt">{e(c.secs.get("文") or c.secs.get("Statement"))}</div>'
             + (f'<div class="pt">要点：{e(point)}</div>' if point else "")
-            + f'<div class="go"><a href="appendix-a.html?p={e(pid)}#a-{e(cid)}">付録 A で記録と対応を見る</a></div></div>')
+            + f'<div class="go"><a href="appendix-a.html{pq(pid)}#a-{e(cid)}">付録 A で記録と対応を見る</a></div></div>')
 
 
 def read_block(P, s, steps, pid, mains, block=None):
     """A section read in the order it was written: our text, the statements where they are needed, and
     the figures we have just put into words."""
     def href(i):
-        return f"#key-{i}" if i in mains else f"appendix-a.html?p={pid}#a-{i}"
+        return f"#key-{i}" if i in mains else f"appendix-a.html{pq(pid)}#a-{i}"
     block = block or key_block
     out = []
     if not s["read"]:                    # a section that only lists its statements shows the key ones
@@ -311,13 +317,13 @@ def against_items(P, pid, says):
     """What shows the opposite of this reading's statements under the same conditions: records the
     statements list as against, and statements whose records point the other way for the same subject,
     system and readout. Returns (count, list items)."""
-    pt = P.points[pid]
+    pt = P.points.get(pid) if pid else None
     recs, others = [], []
     for cid in says:
         r, o = lit.against_of(P, cid)
         recs += r
         others += [x for x in o if x not in says]
-    for cid in pt.get("against", []) or []:
+    for cid in (pt.get("against", []) if pt is not None else []) or []:
         if cid in P.claims and cid not in others:
             others.append(cid)
     dl = P.schema.get("direction_labels") or {}
@@ -328,7 +334,7 @@ def against_items(P, pid, says):
         for r in dict.fromkeys(recs))
     rest = list(dict.fromkeys(others))
     bits += "".join(f'<li>{e(P.claims[o].secs.get("文") or o)} '
-                    f'<a class="note" href="appendix-a.html?p={e(pid)}#a-{e(o)}">{e(o)}</a></li>' for o in rest[:8])
+                    f'<a class="note" href="appendix-a.html{pq(pid)}#a-{e(o)}">{e(o)}</a></li>' for o in rest[:8])
     if len(rest) > 8:
         bits += f'<li class="note">ほか {len(rest) - 8} 件</li>'
     return len(set(recs)) + len(set(others)), bits
@@ -371,7 +377,7 @@ def outside_block(P, pid, says):
             lis.append(f'<li>{e(role_label(P, says_))} → {e(did)}'
                        + (f' <span class="note">×{len(v)}</span>' if len(v) > 1 else "")
                        + ' <span class="note">'
-                       + "・".join(f'<a href="appendix-a.html?p={e(pid)}#a-{e(c)}">{e(c)}</a>' for c in claims[:3])
+                       + "・".join(f'<a href="appendix-a.html{pq(pid)}#a-{e(c)}">{e(c)}</a>' for c in claims[:3])
                        + "</span></li>")
         more = f'<li class="note">ほか {len(seen) - 6} 種</li>' if len(seen) > 6 else ""
         parts.append(f'<p><b class="k-{kind}">{lit.ROW_JA[kind]}</b>（{len(seen)} 種）</p><ul>{"".join(lis)}{more}</ul>')
@@ -412,7 +418,7 @@ def reading_page(P, pid):
     steps = walk_html.walk_data(P)
     says = [c for c in lit.point_claims(P, pid) if c in P.claims]
     mains = {c for s in secs for c in s["main"]}
-    head_href = (lambda i: f"#key-{i}" if i in mains else f"appendix-a.html?p={pid}#a-{i}")
+    head_href = (lambda i: f"#key-{i}" if i in mains else f"appendix-a.html{pq(pid)}#a-{i}")
     say = prose.html(P, pt.secs.get("言いたいこと") or pt.secs.get("Point"), set(P.claims), href=head_href)
     why = pt.secs.get("なぜそう言えるか")
     fig = pt.get("figure")
@@ -445,7 +451,7 @@ def reading_page(P, pid):
             + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>'
             + READ_JS)
     # the long forms of the words live in the appendix: the links carry this reading with them
-    return body.replace('href="appendix-b.html#', f'href="appendix-b.html?p={pid}#')
+    return body.replace('href="appendix-b.html#', f'href="appendix-b.html{pq(pid)}#')
 
 
 def body(P, pid):
@@ -495,7 +501,7 @@ if(!p||!P.points[p])return;
 document.querySelectorAll('a.tab').forEach(function(a){
   var h=a.getAttribute('href');
   if(h==='reading.html')a.setAttribute('href','point-'+p+'.html');
-  else if(h.indexOf('?')<0)a.setAttribute('href',h+'?p='+p);});
+  else if(h.indexOf('?')<0&&h.indexOf('extract')!==0)a.setAttribute('href',h+'?p='+p);});
 var n=0;document.querySelectorAll('[data-points]').forEach(function(el){
   if((' '+el.dataset.points+' ').indexOf(' '+p+' ')>=0){el.classList.add('used');n++;}});
 var bar=document.getElementById('usedbar');
@@ -835,8 +841,11 @@ def build(P, out, only=None):
             continue
         first = shown((pt.secs.get("言いたいこと") or pid).strip().splitlines()[0])
         write(f"point-{pid}.html", first[:40], body(P, pid))
+    import extract
     import paper_html
     pages += paper_html.build(P, out, only)
+    if not only:
+        pages += extract.build(P, out)
     write("reading.html", "通読", reading_index(P))
     write(FILES["a"], "付録 A 全体マップ", appendix_page(P, "a", appendix_a(P, U), U))
     write(FILES["b"], "付録 B 前提知識", appendix_page(P, "b", appendix_b(P, U), U))

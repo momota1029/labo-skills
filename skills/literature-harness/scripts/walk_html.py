@@ -327,14 +327,9 @@ def body(P, point=None):
 
 
 def build(P, out):
-    """walk.html (pick a combination) and one page per 言いたいこと."""
-    import atlas_html
-    title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
-    pages = []
+    """The workbench is now the 通読（一部抜粋） tab (extract.py); this builds the readings and appendices."""
     if not (P.diagrams and P.claims):
-        return pages
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "walk.html").write_text(atlas_html.page("通読を組む", body(P), title), encoding="utf-8")
-    pages.append(out / "walk.html")
+        return []
     import reader_html
-    return pages + reader_html.build(P, out)
+    (out / "walk.html").unlink(missing_ok=True)
+    return reader_html.build(P, out)

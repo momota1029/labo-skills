@@ -41,6 +41,8 @@ figure.dgb .fx{background:#fff}
 .tail ul{padding-left:1.2em}
 .tail .k-outside{color:var(--bad)}
 .quiet{color:var(--muted);font-size:.9em}
+svg.dg text,svg.sk text{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif}
+pre{background:var(--box);padding:.6em .9em;border-radius:4px;overflow:auto;font-size:.82em;line-height:1.6;white-space:pre-wrap}
 #toc a{display:block;padding:.2em .6em}
 """ + prose.CSS
 
@@ -78,14 +80,15 @@ def card(P, cid, steps, pid):
             f'<span class="chip">{lit.CLASS_JA[lit.classify(P, c.fm)]}</span><span class="cid">{e(cid)}</span></header>'
             f'{fig}<div class="txt">{e(c.secs.get("文") or c.secs.get("Statement"))}</div>'
             + (f'<div class="pt">要点：{e(point)}</div>' if point else "")
-            + f'<div class="go"><a href="appendix-a.html?p={e(pid)}#a-{e(cid)}">↗ 記録と、言ったこととやったことの対応（付録 A）</a></div></div>')
+            + f'<div class="go"><a href="appendix-a.html{R.pq(pid)}#a-{e(cid)}">↗ 記録と、言ったこととやったことの対応（付録 A）</a></div></div>')
 
 
 def tail(P, pid, pt, says, href):
     """What closes a claim: the range it holds for, what it does not say outright, what shows the
-    opposite. Each is a section of its own; none is hidden above the text."""
+    opposite. Each is a section of its own; none is hidden above the text. An extract has no point, so
+    no range of its own."""
     out = []
-    note = pt.secs.get("注")
+    note = pt.secs.get("注") if pt is not None else None
     if note:
         out.append(f'<section class="tail" id="t-range"><h2>この言い分の範囲</h2>'
                    f'{prose.html(P, note, set(P.claims), href=href)}</section>')
@@ -101,52 +104,67 @@ def tail(P, pid, pt, says, href):
     return "".join(out)
 
 
-def body_and_toc(P, pid):
-    pt = P.points[pid]
-    secs = lit.point_sections(P, pt)
-    steps = walk_html.walk_data(P)
-    says = [c for c in lit.point_claims(P, pid) if c in P.claims]
+BARE_NOTE = ('<p class="quiet"><span class="chip">簡易</span>　この節は文のカードからそのまま起こした。'
+             '地の文はなく、新しい事実は足していない。</p>')
+
+
+def sections_html(P, secs, steps, pid):
     mains = {c for s in secs for c in s["main"]}
-    href = (lambda i: f"#key-{i}" if i in mains else f"appendix-a.html?p={pid}#a-{i}")
-    why = pt.secs.get("なぜそう言えるか")
-    fig = pt.get("figure")
-    fig_html = (R.figure_block(P, fig["diagram"], list(fig.get("refs") or []), fig.get("title"))
-                if isinstance(fig, dict) and fig.get("diagram") in P.diagrams else "")
-    sections = []
+    out = []
     for s in secs:
-        sections.append(f'<section class="rsec" data-sec="{e(s["id"])}" id="sec-{e(s["id"])}">'
-                        f'<h2>{e(s["title"] or s["id"])}</h2>'
-                        + R.read_block(P, s, steps, pid, mains, block=card) + "</section>")
-    orders = {"全部": [s["id"] for s in secs]}
-    orders.update(lit.point_orders(pt))
-    body = ((f'<p class="lead">{prose.html(P, why, set(P.claims), href=href)}</p>' if why else "") + fig_html
-            + f'<div id="secs">{"".join(sections)}</div>' + tail(P, pid, pt, says, href)
-            + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>'
-            + R.READ_JS)
-    toc = ("<ol>" + "".join(f'<li><a href="#sec-{e(s["id"])}">{e(s["title"] or s["id"])}</a></li>' for s in secs) + "</ol>"
-           '<p><a href="#t-range">範囲</a>・<a href="#t-outside">言い切れていないこと</a>・'
-           '<a href="#t-against">食い違う結果</a></p>'
-           + ("<p>並び：" + "・".join(f'<a href="paper-{e(pid)}.html?order={e(k)}">{e(k)}</a>'
-                                      for k in orders) + "</p>" if len(secs) > 1 else "")
-           + f'<p><a href="point-{e(pid)}.html">付録つきで読む</a>・<a href="appendix-a.html?p={e(pid)}">付録 A</a>・'
-             f'<a href="appendix-b.html?p={e(pid)}">付録 B</a>・<a href="appendix-c.html?p={e(pid)}">付録 C</a>・'
-             '<a href="reading.html">一覧</a></p>')
-    return body.replace('href="appendix-b.html#', f'href="appendix-b.html?p={pid}#'), toc, href
+        out.append(f'<section class="rsec" data-sec="{e(s["id"])}" id="sec-{e(s["id"])}">'
+                   f'<h2>{e(s["title"] or s["id"])}</h2>' + (BARE_NOTE if s.get("bare") else "")
+                   + R.read_block(P, s, steps, pid, mains, block=card) + "</section>")
+    return "".join(out), mains
 
 
-def page(P, pid):
-    pt = P.points[pid]
-    say = pt.secs.get("言いたいこと") or pid
-    plain = R.shown(say).strip()
-    body, toc, href = body_and_toc(P, pid)
+def toc_html(P, secs, pid, orders, back, tail_ids=True):
+    return ("<ol>" + "".join(f'<li><a href="#sec-{e(s["id"])}">{e(s["title"] or s["id"])}</a></li>' for s in secs) + "</ol>"
+            + ('<p><a href="#t-range">範囲</a>・' if False else "<p>")
+            + '<a href="#t-outside">言い切れていないこと</a>・<a href="#t-against">食い違う結果</a></p>'
+            + back)
+
+
+def render_page(P, plain, html_title, body, toc):
+    """The shared reading layout around a body (or a plain copy of it when the checkout lacks it)."""
     body = f"<style>{CSS}</style>" + body
     render = renderer()
     if render is None:
         return plain_page(e(plain), toc, body)
     out = render(e(plain), "ja", toc, body, mathjax_bundle="", font_px=19, width_em=36)
-    first = prose.html(P, say.strip().split("\n\n")[0], set(P.claims), href=href)
-    html_title = re.sub(r'^<p class="pr">|</p>$', "", first)
     return out.replace(f"<h1>{e(plain)}</h1>", f"<h1>{html_title}</h1>", 1)
+
+
+def page(P, pid):
+    pt = P.points[pid]
+    secs = lit.point_sections(P, pt)
+    steps = walk_html.walk_data(P)
+    says = [c for c in lit.point_claims(P, pid) if c in P.claims]
+    sec_html, mains = sections_html(P, secs, steps, pid)
+    href = (lambda i: f"#key-{i}" if i in mains else f"appendix-a.html{R.pq(pid)}#a-{i}")
+    why = pt.secs.get("なぜそう言えるか")
+    fig = pt.get("figure")
+    fig_html = (R.figure_block(P, fig["diagram"], list(fig.get("refs") or []), fig.get("title"))
+                if isinstance(fig, dict) and fig.get("diagram") in P.diagrams else "")
+    orders = {"全部": [s["id"] for s in secs]}
+    orders.update(lit.point_orders(pt))
+    back = ((("<p>並び：" + "・".join(f'<a href="paper-{e(pid)}.html?order={e(k)}">{e(k)}</a>' for k in orders) + "</p>")
+             if len(secs) > 1 else "")
+            + f'<p><a href="point-{e(pid)}.html">付録つきで読む</a>・<a href="appendix-a.html{R.pq(pid)}">付録 A</a>・'
+              f'<a href="appendix-b.html{R.pq(pid)}">付録 B</a>・<a href="appendix-c.html{R.pq(pid)}">付録 C</a>・'
+              '<a href="extract.html">一部抜粋</a>・<a href="reading.html">一覧</a></p>')
+    body = ((f'<p class="lead">{prose.html(P, why, set(P.claims), href=href)}</p>' if why else "") + fig_html
+            + f'<div id="secs">{sec_html}</div>' + tail(P, pid, pt, says, href)
+            + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>'
+            + R.READ_JS)
+    body = body.replace('href="appendix-b.html#', f'href="appendix-b.html{R.pq(pid)}#')
+    toc = toc_html(P, secs, pid, orders, back)
+    if pt.secs.get("注"):
+        toc = toc.replace("<p><a href=\"#t-outside\">", "<p><a href=\"#t-range\">範囲</a>・<a href=\"#t-outside\">", 1)
+    say = pt.secs.get("言いたいこと") or pid
+    plain = R.shown(say).strip()
+    first = prose.html(P, say.strip().split("\n\n")[0], set(P.claims), href=href)
+    return render_page(P, plain, re.sub(r'^<p class="pr">|</p>$', "", first), body, toc)
 
 
 def build(P, out, only=None):

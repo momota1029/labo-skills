@@ -1448,8 +1448,8 @@ class PointTests(unittest.TestCase):
         P = L.Project(self.r)
         pages = reader_html.build(P, self.r / "out")
         self.assertEqual(sorted(x.name for x in pages),
-                         ["appendix-a.html", "appendix-b.html", "appendix-c.html", "paper-pt-a.html", "point-pt-a.html",
-                          "reading.html"])
+                         ["appendix-a.html", "appendix-b.html", "appendix-c.html", "extract.html", "paper-pt-a.html",
+                          "point-pt-a.html", "reading.html"])
         read = (self.r / "out/point-pt-a.html").read_text()
         self.assertIn("要点：細胞株が二つ", read)
         self.assertIn('class="view-nav"', read)                      # the row of views
@@ -1486,7 +1486,8 @@ class PointTests(unittest.TestCase):
         self.assertNotIn('data-id="cl-nothing"', html)
         self.assertIn('data-order="route"', html)                # the point's own order, not the map's
         pages = walk_html.build(P, self.r / "out")
-        self.assertIn("walk.html", sorted(p.name for p in pages))
+        self.assertNotIn("walk.html", sorted(p.name for p in pages))   # the workbench became 通読（一部抜粋）
+        self.assertIn("extract.html", sorted(p.name for p in pages))
         self.assertIn("point-pt-a.html", sorted(p.name for p in pages))
 
 
@@ -1987,6 +1988,130 @@ class PaperViewTests(unittest.TestCase):
         recs, others = L.against_of(P, "cl-down")
         self.assertIn("cl-up", others)                                              # same key, opposite direction
         self.assertNotIn("cl-other", others)                                        # another readout does not count
+
+
+class ExtractTests(unittest.TestCase):
+    """通読（一部抜粋）: a reading assembled from a request. It selects statements by what the project's
+    schema lets one ask for, uses the sections that carry them, draws a 簡易 section from the card for
+    the rest, orders by what the data supports, and makes no claim of its own."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = fixture(self.tmp.name)
+        w(self.r / "pool/items.yaml", "- {id: it-q, name: compound-q, unresolved: toy}\n")
+        w(self.r / "pool/diagrams/dg-toy.yaml", DIAGRAM)
+        f = self.r / "pool/claims/cl-down.md"
+        f.write_text(f.read_text() + "\n## 要点\n細胞株が二つあることが効いている。\n")
+        w(self.r / "pool/terms/tm-suba.md", TERM)
+        w(self.r / "pool/sections/sec-a.md", SEC_A)
+        w(self.r / "pool/claims/cl-lone.md", "---\nid: cl-lone\nkind: claim\nscope: {system: [cell-line-x]}\n"
+          "supports: [a-1]\n---\n\n## 文\n別の言い方で、SUBA のリン酸化が下がる。\n\n## 要点\n一本の論文の結果。\n\n"
+          "## 注\nSUBA は一つの系でしか見ていない。\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_request_selects_by_the_facets_the_schema_offers(self):
+        import extract, walk_html
+        P = L.Project(self.r)
+        steps = walk_html.walk_data(P)
+        rows = {c: extract.claim_row(P, c, steps) for c in P.claims}
+        self.assertEqual(set(extract.facet_labels(P)), {"target", "item", "system", "direction", "class", "source"})
+        self.assertEqual(set(extract.select(P, extract.parse("system=cell-line-y"), rows)), {"cl-down"})
+        self.assertEqual(set(extract.select(P, extract.parse("system=cell-line-x&direction=down"), rows)),
+                         {"cl-down", "cl-lone"})
+        self.assertEqual(extract.select(P, extract.parse("q=SUBA+リン酸化"), rows).count("cl-lone"), 1)   # words in the text
+        self.assertEqual(extract.select(P, extract.parse("system=nowhere"), rows), [])
+
+    def test_a_request_may_name_a_thing_by_another_name_it_has(self):
+        import extract, walk_html
+        w(self.r / "pool/terms/tm-suba.md", TERM.replace("aliases: [substrate-a]", "aliases: [substrate-a, 基質エー]"))
+        P = L.Project(self.r)
+        rows = {c: extract.claim_row(P, c) for c in P.claims}
+        got = extract.select(P, extract.parse("q=基質エー"), rows)      # the card says it is the same thing as SUBA
+        self.assertIn("cl-lone", got)
+
+    def test_sections_carry_what_they_can_and_the_rest_is_drawn_from_the_card(self):
+        import extract
+        P = L.Project(self.r)
+        res = extract.assemble(P, extract.parse("system=cell-line-x"))
+        ids = [s["id"] for s in res["sections"]]
+        self.assertIn("sec-a", ids)                                   # cl-down is a key statement of this card
+        self.assertIn("bare-cl-lone", ids)                            # nothing carries cl-lone
+        bare = [s for s in res["sections"] if s.get("bare")][0]
+        self.assertEqual(bare["main"], ["cl-lone"])
+        self.assertIn("[[tm-suba|SUBA]]", bare["note"])               # its words are opened where they stand
+        self.assertIn("この文で使う語", "".join(str(i.get("text")) for i in bare["read"]))
+
+    def test_the_extract_claims_nothing_and_says_so(self):
+        import extract
+        P = L.Project(self.r)
+        html, res = extract.page(P, extract.parse("system=cell-line-x"))
+        self.assertIn("主張を持たない抜粋", html)
+        self.assertIn('<span class="chip">簡易</span>', html)           # the sections drawn from cards are marked
+        self.assertNotIn('class="say"', html)                         # no 言いたいこと
+        for tail in ("言い切れていないこと", "この言い分と食い違う結果", "この組み合わせを通読として残す"):
+            self.assertIn(tail, html)
+        self.assertIn("sections: [sec-a]", html)                       # a card for a point that could be kept
+        self.assertIn("new-section --claim cl-lone", html)            # and how to make a section of the bare one
+        empty, _ = extract.page(P, extract.parse("system=nowhere"))
+        self.assertIn("この条件に合う文はない", empty)
+
+    def test_only_the_orders_the_data_supports_are_offered(self):
+        import extract, walk_html
+        P = L.Project(self.r)
+        steps = walk_html.walk_data(P)
+        keys = extract.available_orders(P, steps)
+        self.assertIn("upstream", keys)                                # there is a figure
+        self.assertIn("conflict", keys)
+        self.assertIn("newest", keys)                                  # the sources have a year
+        self.assertNotIn("easy", keys)                                 # every word on one rung: nothing to order by
+        w(self.r / "pool/terms/tm-base.md", BASE)                      # a word on the first rung
+        self.assertIn("easy", extract.available_orders(L.Project(self.r), steps))
+        res = extract.assemble(P, extract.parse("order=nonsense"))
+        self.assertEqual(res["order"], "given")                        # an order the project cannot give is not taken
+
+    def test_a_section_draft_is_a_place_to_write_and_does_not_pass_until_written(self):
+        import extract
+        P = L.Project(self.r)
+        path = extract.new_section(P, "cl-lone")
+        self.assertTrue(path.is_file())
+        self.assertIn("main: [cl-lone]", path.read_text())
+        self.assertTrue(any(c[1] in ("SECTION-TITLE", "TERM-UNLINKED") or c[1] == "DIAGRAM-UNREAD"
+                            for c in codes(self.r)) or has(self.r, "SECTION-TITLE", "sec-lone"))
+        with self.assertRaises(SystemExit):
+            extract.new_section(L.Project(self.r), "cl-lone")          # never overwrites
+
+    def test_extracts_are_made_ahead_only_for_the_roles_a_person_declared(self):
+        import extract
+        P = L.Project(self.r)
+        self.assertEqual(extract.declared(P), [])                      # no default: the skill asks first
+        out = self.r / "out"
+        pages = extract.build(P, out)
+        self.assertEqual([p.name for p in pages], ["extract.html"])    # only the tab, with its form
+        cfg = self.r / "harness.toml"
+        cfg.write_text(cfg.read_text() + '\n[reader]\nextract_by = ["system", "nonsense"]\n')
+        P = L.Project(self.r)
+        self.assertEqual(extract.declared(P), ["system"])
+        names = sorted(p.name for p in extract.build(P, out))
+        self.assertIn("extract-system-cell-line-x.html", names)
+        self.assertIn("extract-system-cell-line-y.html", names)
+
+    def test_the_server_assembles_an_extract_from_the_address(self):
+        import threading, urllib.request, serve
+        out = self.r / "out"
+        L.cmd_html(L.Project(self.r), type("A", (), {"out": str(out), "route": None})())
+        srv = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(self.r, out, "tok"))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            with urllib.request.urlopen(base + "/extract?system=cell-line-y") as r:
+                html = r.read().decode("utf-8")
+            self.assertIn("主張を持たない抜粋", html)
+            self.assertIn("cl-down", html)
+            self.assertNotIn("cl-lone", html.split("この組み合わせを通読として残す")[0].split('id="secs"')[1])
+        finally:
+            srv.shutdown(); srv.server_close()
 
 
 if __name__ == "__main__":
