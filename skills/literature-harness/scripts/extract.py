@@ -73,6 +73,15 @@ def list_classes(P):
     return out
 
 
+def list_names(P):
+    """Which names a statement's key role may carry for each class of the list (`pool/list-targets.yaml`,
+    {class: [name, ...]}): a paper that stops the same target with another drug, or with a knockdown,
+    names the target, not the list's compound. Optional; a class without an entry matches through its
+    items alone."""
+    d = lit.load_yaml(P.root / "pool/list-targets.yaml", {}) or {}
+    return {str(k): [str(x) for x in (v if isinstance(v, list) else [v])] for k, v in d.items()}
+
+
 def claim_row(P, cid, steps=None):
     """What a statement is about, as a request would name it."""
     f = {k: list(v) for k, v in walk_html.claim_facets(P, cid).items()}
@@ -80,7 +89,13 @@ def claim_row(P, cid, steps=None):
     f["class"] = [lit.classify(P, c.fm)]
     lc = list_classes(P)
     if lc:
-        f["list"] = [t for t, its in lc.items() if set(its) & set(f.get("item") or [])]
+        names = list_names(P)
+        mine = set()
+        for t in f.get("target") or []:
+            mine |= keys_of_value(P, "target", t)
+        f["list"] = [t for t, its in lc.items()
+                     if set(its) & set(f.get("item") or [])
+                     or any(keys_of_value(P, "target", n) & mine for n in names.get(t, []))]
     srcs = []
     for rid in P.deps(cid) or []:
         r = P.records.get(rid)
@@ -335,12 +350,12 @@ def members_block(P, res):
             n = sum(1 for c, f in res["rows"].items() if i in (f.get("item") or []))
             n_with += 1 if n else 0
             rows_html.append(f'<li>{e(R.item_name(P, i))}　<span class="quiet">'
-                             + (f"この調査の文 {n} 件" if n else "この調査にはまだ文がない") + "</span></li>")
+                             + (f"この化合物についての文 {n} 件" if n else "この化合物についての文はまだない") + "</span></li>")
     if not rows_html:
         return ""
     return ('<section class="tail" id="t-members"><h2>一覧のこの分類にある化合物</h2>'
-            f'<p class="quiet">{len(rows_html)} 個のうち、文があるのは {n_with} 個。'
-            '一覧の分類は表の列そのままで、論文の主張ではない。</p>'
+            f'<p class="quiet">{len(rows_html)} 個のうち、その化合物自身についての文があるのは {n_with} 個。'
+            '同じ標的を別の薬や遺伝子操作で止めた論文の文は、上の節にある。一覧の分類は表の列そのままで、論文の主張ではない。</p>'
             f'<ul>{"".join(rows_html)}</ul></section>')
 
 

@@ -2035,7 +2035,19 @@ class ExtractTests(unittest.TestCase):
         html, res = extract.page(P, {"list": ["CLASS-W"]})
         self.assertEqual(res["chosen"], [])
         self.assertIn("compound-w", html)                              # the list's own members are shown
-        self.assertIn("まだ文がない", html)
+        self.assertIn("文はまだない", html)
+
+    def test_a_class_of_the_list_reaches_statements_that_name_its_target_without_its_items(self):
+        import extract
+        w(self.r / "pool/records/lst.yaml", "- id: ds-w\n  kind: description\n  src: src-a\n  about: {intervention: compound-w}\n"
+          "  value: {target: CLASS-V, text: y}\n")
+        P = L.Project(self.r)
+        rows = {c: extract.claim_row(P, c) for c in P.claims}
+        self.assertEqual(extract.select(P, extract.parse("list=CLASS-V"), rows), [])        # no item of the class has a statement
+        w(self.r / "pool/list-targets.yaml", "CLASS-V: [KINA]\n")                          # but a paper names the target
+        P = L.Project(self.r)
+        rows = {c: extract.claim_row(P, c) for c in P.claims}
+        self.assertTrue(extract.select(P, extract.parse("list=CLASS-V"), rows))
 
     def test_a_request_may_name_a_thing_by_another_name_it_has(self):
         import extract, walk_html
