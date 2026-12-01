@@ -33,6 +33,7 @@ import walk_html
 
 e = R.e
 
+LIST_FACET = "list"          # the item's own class in the table the project started from (not from the papers)
 ROLE_FACETS = ("target", "item", "system")           # what walk_html.claim_facets reads out of the scope
 CLASS_RANK = {"conflict": 0, "conditional": 1, "common": 2, "single": 3, "gap": 4}
 STRONG_RANK = {"common": 0, "conditional": 1, "single": 2, "conflict": 3, "gap": 4}
@@ -46,9 +47,30 @@ ORDER_LABELS = OrderedDict([
 def facet_labels(P):
     rl = P.schema.get("role_labels") or {}
     sub, ctx, key = P.schema["subject"], P.schema.get("context"), P.schema.get("key_role", "target")
-    return OrderedDict([("target", rl.get(key, key)), ("item", rl.get(sub, sub)),
-                        ("system", rl.get(ctx, ctx) if ctx else "系"), ("direction", "向き"),
-                        ("class", "分類"), ("source", "資料")])
+    out = OrderedDict([("target", rl.get(key, key)), ("item", rl.get(sub, sub)),
+                       ("system", rl.get(ctx, ctx) if ctx else "系"), ("direction", "向き"),
+                       ("class", "分類"), ("source", "資料")])
+    if list_classes(P):
+        out = OrderedDict([("list", f"一覧での{rl.get(key, key)}")] + list(out.items()))
+    return out
+
+
+def list_classes(P):
+    """The class each item has in the table the project was started from (a vendor's catalogue column
+    naming what it acts on): {class: [item, ...]}. It is not a statement from a paper, so it can name a
+    class no paper mentions — which is the point: every class of the list gets its own extract, and one
+    no paper covers says so instead of vanishing."""
+    out = OrderedDict()
+    for r in P.records.values():
+        if r.get("kind") != "description":
+            continue
+        v = r.get("value") or {}
+        i = (r.get("about") or {}).get(P.schema["subject"])
+        for t in [v.get("target")] + list(v.get("also_targets") or []):
+            t = str(t or "").strip()
+            if t and i and i not in out.setdefault(t, []):
+                out[t].append(i)
+    return out
 
 
 def claim_row(P, cid, steps=None):
@@ -56,6 +78,9 @@ def claim_row(P, cid, steps=None):
     f = {k: list(v) for k, v in walk_html.claim_facets(P, cid).items()}
     c = P.claims[cid]
     f["class"] = [lit.classify(P, c.fm)]
+    lc = list_classes(P)
+    if lc:
+        f["list"] = [t for t, its in lc.items() if set(its) & set(f.get("item") or [])]
     srcs = []
     for rid in P.deps(cid) or []:
         r = P.records.get(rid)
@@ -90,6 +115,8 @@ def facet_values(P, rows):
     for f in rows.values():
         for k in out:
             out[k].update(f.get(k) or [])
+    for v in (list_classes(P) if "list" in out else {}):
+        out["list"].setdefault(v, 0)               # a class no statement mentions is still offered
     tg = out["target"]
     for v in list(tg):
         tg[v] = sum(1 for f in rows.values() if matches(P, "target", [v], f.get("target") or []))
@@ -114,7 +141,7 @@ def parse(query):
     if isinstance(query, str):
         query = U.parse_qs(query)
     q = {k: ([v] if isinstance(v, str) else list(v)) for k, v in dict(query).items()}
-    req = {k: [x for x in q.get(k, []) if x] for k in ("target", "item", "system", "direction", "class", "source")}
+    req = {k: [x for x in q.get(k, []) if x] for k in ("list", "target", "item", "system", "direction", "class", "source")}
     req["q"] = " ".join(q.get("q", [])).strip()
     req["order"] = (q.get("order") or [""])[0]
     return {k: v for k, v in req.items() if v}
@@ -141,7 +168,7 @@ def select(P, req, rows):
     out = []
     ws = req.get("q", "").split()
     for cid, f in rows.items():
-        if any(not matches(P, k, req[k], f.get(k) or []) for k in ("target", "item", "system", "direction", "class", "source")
+        if any(not matches(P, k, req[k], f.get(k) or []) for k in ("list", "target", "item", "system", "direction", "class", "source")
                if req.get(k)):
             continue
         if ws:
@@ -290,6 +317,33 @@ def draft_point(res):
     return body, todo
 
 
+def members_block(P, res):
+    """For a request naming a class of the list: the list's own items of that class, and for each how
+    many statements the survey has about it. A class no paper covers shows its items with none."""
+    req = res["req"]
+    names = req.get("list") or []
+    if not names:
+        return ""
+    lc = list_classes(P)
+    said = Counter()
+    for cid in res["chosen"]:
+        for i in res["rows"][cid].get("item") or []:
+            said[i] += 1
+    rows_html, n_with = [], 0
+    for t in names:
+        for i in lc.get(t, []):
+            n = sum(1 for c, f in res["rows"].items() if i in (f.get("item") or []))
+            n_with += 1 if n else 0
+            rows_html.append(f'<li>{e(R.item_name(P, i))}　<span class="quiet">'
+                             + (f"この調査の文 {n} 件" if n else "この調査にはまだ文がない") + "</span></li>")
+    if not rows_html:
+        return ""
+    return ('<section class="tail" id="t-members"><h2>一覧のこの分類にある化合物</h2>'
+            f'<p class="quiet">{len(rows_html)} 個のうち、文があるのは {n_with} 個。'
+            '一覧の分類は表の列そのままで、論文の主張ではない。</p>'
+            f'<ul>{"".join(rows_html)}</ul></section>')
+
+
 def page(P, req, steps=None, rows=None):
     """The extract as a paper in the shared reading layout, with no 言いたいこと of its own."""
     res = assemble(P, req, steps, rows)
@@ -319,7 +373,7 @@ def page(P, req, steps=None, rows=None):
         f'<a href="/extract?{e(qs)}&amp;order={k}">{e(ORDER_LABELS[k])}</a>' for k in res["avail"]) + "</p>"
         f'<p><a href="extract.html?{e(qs)}">条件を変える</a>・<a href="appendix-a.html">付録 A</a>・'
         '<a href="appendix-b.html">付録 B</a>・<a href="appendix-c.html">付録 C</a>・<a href="reading.html">通読の一覧</a></p>')
-    body = (lead + f'<div id="secs">{sec_html}</div>' + paper_html.tail(P, None, None, says, href) + keep
+    body = (lead + f'<div id="secs">{sec_html}</div>' + members_block(P, res) + paper_html.tail(P, None, None, says, href) + keep
             + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>' + R.READ_JS)
     toc = paper_html.toc_html(P, secs, None, orders, back)
     title = "通読（一部抜粋）"
@@ -367,7 +421,7 @@ def tab_page(P, pregenerated, steps=None, rows=None):
             f'<label><input type="checkbox" name="{f}" value="{e(v)}"> {e(value_label(P, f, v))} '
             f'<span class="note">{n}</span></label>' for v, n in cnt.most_common())
         many = len(cnt) > 8
-        groups.append(f'<details class="xg"{" open" if (not many or f == "target") else ""}>'
+        groups.append(f'<details class="xg"{" open" if (not many or f in ("target", "list")) else ""}>'
                       f'<summary>{e(lab[f])}（{len(cnt)}）</summary>'
                       + ('<input class="xfilter" placeholder="絞り込み">' if many else "")
                       + f'<div class="xbox">{boxes}</div></details>')

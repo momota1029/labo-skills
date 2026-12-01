@@ -2016,12 +2016,26 @@ class ExtractTests(unittest.TestCase):
         P = L.Project(self.r)
         steps = walk_html.walk_data(P)
         rows = {c: extract.claim_row(P, c, steps) for c in P.claims}
-        self.assertEqual(set(extract.facet_labels(P)), {"target", "item", "system", "direction", "class", "source"})
+        self.assertEqual(set(extract.facet_labels(P)), {"target", "item", "system", "direction", "class", "source"})   # no list, no list facet
         self.assertEqual(set(extract.select(P, extract.parse("system=cell-line-y"), rows)), {"cl-down"})
         self.assertEqual(set(extract.select(P, extract.parse("system=cell-line-x&direction=down"), rows)),
                          {"cl-down", "cl-lone"})
         self.assertEqual(extract.select(P, extract.parse("q=SUBA+リン酸化"), rows).count("cl-lone"), 1)   # words in the text
         self.assertEqual(extract.select(P, extract.parse("system=nowhere"), rows), [])
+
+    def test_every_class_of_the_list_gets_an_extract_even_when_no_paper_names_it(self):
+        import extract
+        w(self.r / "pool/records/lst.yaml", "- id: ds-q\n  kind: description\n  src: src-a\n  about: {intervention: compound-q}\n"
+          "  value: {target: KINASE-Z, text: x}\n- id: ds-w\n  kind: description\n  src: src-a\n  about: {intervention: compound-w}\n"
+          "  value: {target: CLASS-V, also_targets: [CLASS-W], text: y}\n")
+        P = L.Project(self.r)
+        self.assertIn("list", extract.facet_labels(P))
+        vals = extract.facet_values(P, {c: extract.claim_row(P, c) for c in P.claims})["list"]
+        self.assertEqual(set(vals), {"KINASE-Z", "CLASS-V", "CLASS-W"})       # the second class a catalogue gave is kept too
+        html, res = extract.page(P, {"list": ["CLASS-W"]})
+        self.assertEqual(res["chosen"], [])
+        self.assertIn("compound-w", html)                              # the list's own members are shown
+        self.assertIn("まだ文がない", html)
 
     def test_a_request_may_name_a_thing_by_another_name_it_has(self):
         import extract, walk_html

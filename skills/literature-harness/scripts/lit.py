@@ -2382,10 +2382,14 @@ def cmd_descriptions_import(P, a):
     for path in a.tables:
         r, u, f = descriptions_import(P, path, a.src, a.name_col, a.target_col, a.text_col, a.id_col, a.id_db)
         recs += r; unknown += u; fixed += f
-    seen, out = set(), []
-    for r in recs:                      # a compound listed in two catalogues keeps its first row
+    seen, out = {}, []
+    for r in recs:      # a compound listed in two catalogues keeps its first row; the other's class is kept beside it
         if r["id"] not in seen:
-            seen.add(r["id"]); out.append(r)
+            seen[r["id"]] = r; out.append(r)
+        else:
+            v, t = seen[r["id"]]["value"], r["value"].get("target")
+            if t and t != v.get("target") and t not in v.setdefault("also_targets", []):
+                v["also_targets"].append(t)
     (P.root / "pool/records").mkdir(parents=True, exist_ok=True)
     (P.root / "pool/records/descriptions.yaml").write_text(
         Y.safe_dump(out, allow_unicode=True, sort_keys=False, width=110), encoding="utf-8")
