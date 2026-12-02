@@ -128,10 +128,16 @@ class BookTests(unittest.TestCase):
         appendix = page.index('id="book-details"')
         self.assertLess(page.index('id="book-preface"'), page.index('id="book-reading"'))
         self.assertLess(page.index('id="claim-even-sum"'), appendix)
-        self.assertGreater(page.index('id="proof-even-sum"'), appendix)
+        claim = page.index('id="claim-even-sum"')
+        proof = page.index('<details class="proof" id="proof-even-sum"')
+        self.assertLess(claim, proof)
+        self.assertLess(proof, appendix)
+        self.assertIn('<summary>Full proof</summary>', page[proof:appendix])
+        self.assertIn('data-close-proof>Close proof</button>', page[proof:appendix])
         self.assertGreater(page.index('id="def-even"'), appendix)
         self.assertEqual(page.count('id="claim-even-sum"'), 1)
-        self.assertIn('href="#proof-even-sum"', page[:appendix])
+        self.assertEqual(page.count('id="proof-even-sum"'), 1)
+        self.assertIn('href="#proof-even-sum"', page[appendix:])
         self.assertNotIn("Prop 1.1", page)
         local = build_page(book, "intro-a")
         self.assertIn("A toy book. · Prop 1.1", local)
@@ -169,6 +175,60 @@ class BookTests(unittest.TestCase):
         self.assertEqual(sharing.share_status(self.book(), route, [card.id])[0]["status"], "changed")
         with self.assertRaisesRegex(bk.BookError, "SHARE-CHANGED"):
             sharing.record_sharing(self.book(), route, "stale", {card.id: approved[card.id]})
+
+    def test_portable_pool_checks_exact_text_and_loads_the_proof_and_transitive_premises(self):
+        ws = Path(self.tmp.name).resolve()
+        (ws / "seeds.txt").write_text("claim-even-sum\n")
+        put(self.root, "pool/arith/def-even.md",
+            fact("def-even", "A1", variant="predicate", requires=["conv-integers"],
+                 sources=[{"src": "toy-source", "loc": "PRIVATE-LOCATOR"}]),
+            definition="$n$ is even if $n=2k$ for an integer $k$.", caution="PRIVATE-NOTE")
+        source = self.book()
+        sharing.record_sharing(source, "intro-a", "reader", {
+            cid: sharing.public_digest(source.cards[cid]) for cid in ("def-even", "claim-even-sum", "proof-even-sum")
+        })
+        args = ("pool-export", "--cards-file", "seeds.txt")
+        result = run_cli(ws, *args, "--preview", "preview", "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {row["id"]: row for row in json.loads(result.stdout)["cards"]}
+        self.assertEqual(set(rows), {"claim-even-sum", "proof-even-sum", "def-even", "conv-integers"})
+        self.assertEqual(rows["def-even"]["status"], "ready")
+        self.assertEqual(rows["proof-even-sum"]["status"], "portable-text-needs-check")
+        self.assertEqual(rows["conv-integers"]["status"], "unchecked")
+        build = (*args, "--out", "portable", "--version", "trial-v1")
+        self.assertIn("POOL-BLOCKED 3", run_cli(ws, *build).stderr)
+        self.assertFalse((ws / "portable").exists())
+        (ws / "checked.txt").write_text("".join(f"{cid} {row['sha256']}\n" for cid, row in rows.items()
+                                               if row["status"] != "ready"))
+        result = run_cli(ws, *args, "--route", "intro-a", "--record", "portable-review", "--checked", "checked.txt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = run_cli(ws, *build)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        portable = bk.Book(ws / "portable", use_cache=False)
+        self.assertFalse(bk.check(portable)["errors"])
+        self.assertIn("plan", portable.cards["proof-even-sum"].sections)
+        self.assertNotIn("PRIVATE-", portable.cards["def-even"].path.read_text())
+        self.assertFalse((ws / "portable/src").exists())
+        receiving = ws / "receiving"
+        for card in portable.cards.values():
+            path = receiving / card.path.relative_to(portable.root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(card.path.read_bytes())
+        route = receiving / "route/receiving/route.yaml"
+        route.parent.mkdir(parents=True)
+        route.write_text("sections: [{title: Even, items: [conv-integers, def-even, claim-even-sum]}]\n")
+        recv = bk.Book(receiving, use_cache=False)
+        self.assertFalse(bk.check(recv, "receiving")["errors"])
+        self.assertIn(r"\begin{proof}", bk.render_tex(recv, "receiving", "L4"))
+        verify = ("pool-verify", "--package", "portable", "--against", "book")
+        self.assertIn("matching=4 conflicts=0 terms=unset", run_cli(ws, *verify).stdout)
+        edited = source.cards["def-even"]
+        edited.path.write_text(bk.dump_card({**edited.meta, "title": "Recipient's local version"}, edited.body))
+        conflict = run_cli(ws, *verify)
+        self.assertEqual(conflict.returncode, 1, conflict.stderr)
+        self.assertIn("POOL-CONFLICT def-even", conflict.stdout)
+        portable.cards["def-even"].path.write_text("different bytes")
+        self.assertIn("POOL-HASH def-even", run_cli(ws, *verify).stderr)
 
     def test_share_checks_used_borrow_in_consumer_without_placing_it(self):
         book = self.book()
@@ -222,15 +282,26 @@ class BookTests(unittest.TestCase):
         reader = sharing.reader_view(book, {cid: book.cards[cid] for cid in (claim_id, proof_id)})
         page = build_reader(reader, route, language="en")
         self.assertLess(page.index(overview), page.index(f'id="{proof_id}"'))
-        self.assertIn('id="proof-pattern-index"', page)
-        self.assertIn(f'href="#{proof_id}"', page)
+        self.assertNotIn('id="proof-pattern-index"', page)
+        self.assertIn('id="proof-pattern-index"', build_reader(book, route, language="en"))
+        self.assertIn(f'id="{proof_id}"', page)
+        self.assertIn('href="#def-even"', page)
         self.assertNotIn(proof.sections["plan"], page)
         tex = bk.render_tex(reader, route, language="en")
         self.assertLess(tex.index(overview), tex.index(r"\begin{proof}"))
-        for text, cid in ((application, claim_id), (overview, proof_id), (pattern, proof_id)):
+        for text, cid in ((application, claim_id), (overview, proof_id)):
             self.assertIn(text, page)
             self.assertIn(text, tex)
             self.assertIn(text, sharing.public_markdown(book.cards[cid]))
+        public = sharing.public_markdown(book.cards[proof_id])
+        self.assertIn("[def-even](./def-even.md)", public)
+        self.assertNotIn("[by:", public)
+        self.assertIn("[by: def-even]", book.cards[proof_id].sections["steps"])
+        self.assertTrue(all(pattern not in text for text in (public, page, tex)))
+        from labo_tools import book_pool
+        _card, portable, _needs_exact = book_pool._projection(book.cards[proof_id])
+        self.assertNotIn(pattern, portable.decode("utf-8"))
+        self.assertIn("[by: def-even]", portable.decode("utf-8"))
         self.assertEqual(bk.search(book, pattern, kinds=("A3",))[0][1].id, proof_id)
         lookup = build_page(book, route)
         claim_result = lookup[lookup.index(f'<article id="{claim_id}"'):].split("</article>", 1)[0]
@@ -238,6 +309,9 @@ class BookTests(unittest.TestCase):
         self.assertIn(f'href="#{proof_id}"', claim_result)
         proof_result = lookup[lookup.index(f'<article id="{proof_id}"'):].split("</article>", 1)[0]
         self.assertLess(proof_result.index(f"<p>{overview}</p>"), proof_result.index("<h4>段階</h4>"))
+        edited = {**book.cards[proof_id].sections, "pattern": "Another internal technique."}
+        put(self.root, proof.path.relative_to(self.root), proof.meta, **edited)
+        self.assertEqual(sharing.public_markdown(self.book().cards[proof_id]), public)
 
     def test_proof_premise_check_with_route_limits_the_warning_to_placed_proofs(self):
         claim = "claim-even-sum"
@@ -380,7 +454,7 @@ class BookTests(unittest.TestCase):
             bk.render_tex(self.book(), "using", "L4")
 
     def test_shared_card_renumbers_per_book_and_external_borrow_has_no_local_tex_link(self):
-        from labo_tools.book_reader import build_reader
+        from labo_tools.book_reader import ReaderBorrowTargets, build_reader
 
         put(self.root, "pool/arith/def-marker.md", fact("def-marker", "A1", variant="predicate"),
             definition="A marker used for this fixture.")
@@ -416,6 +490,13 @@ class BookTests(unittest.TestCase):
         tex = bk.render_tex(book, "intro-c", "L4", language="en")
         self.assertIn(r"Use Even integer. Cite both （Even integer、\cref{card:def-marker}）.", tex)
         self.assertNotIn(r"\cref{card:def-even}", tex)
+        owner = build_reader(book, "intro-a", language="en", borrow_targets_for=["intro-c"])
+        pin = bk.BorrowSnapshots(book).version("intro-a", "def-even")
+        consumer = build_reader(book, "intro-c", language="en", borrow_readers={"./earlier.html": ReaderBorrowTargets(owner)})
+        self.assertIn(f'href="./earlier.html#def-even" title="intro-a" data-borrow-version="{pin}"', consumer)
+        for incorrect in (owner.replace(pin, "sha256:" + "0" * 64), owner + '<i id="def-even"></i>'):
+            result = build_reader(book, "intro-c", language="en", borrow_readers={"./earlier.html": ReaderBorrowTargets(incorrect)})
+            self.assertNotIn("./earlier.html#def-even", result)
 
         joint = self.root / "route/joint/route.yaml"
         joint.parent.mkdir()
@@ -1821,7 +1902,10 @@ class ReviewReceiptTests(unittest.TestCase):
 
     def test_receipt_checks_then_records_once_and_emits_single_next_line(self):
         self.prepare()
-        self.clean_report()
+        instructions = (self.case / "review-return.md").read_text()
+        self.assertIn(f"REVIEWER: reviewer-run\nRESULT: pass CHECKED: {self.ids} FINDINGS: none", instructions)
+        self.assertFalse(self.report.exists())
+        self.clean_report(self.ids.replace(",", ", "))
         result = self.cli("check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["ELIGIBLE checked=2"])

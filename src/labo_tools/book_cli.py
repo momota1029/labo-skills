@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from os.path import relpath
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -20,7 +22,8 @@ DEFAULT_ROOT = "local/materials/book"
 LOCAL_MATHJAX = "local/cache/mathjax/3.2.2/tex-svg-full.js"
 ACTIONS = ("check", "status", "search", "new", "anchor", "borrow", "closure", "impact", "graph", "outline", "render", "read", "html",
            "show", "list", "merge", "rename", "retire", "restructure", "deps", "promote", "reject",
-           "review-input", "review-scope", "review-delta", "record-review", "review-receipt", "leak-check", "next", "release", "place", "share")
+           "review-input", "review-scope", "review-delta", "record-review", "review-receipt", "leak-check", "next", "release", "place", "share",
+           "pool-export", "pool-verify")
 
 
 def register(areas, add_workspace) -> None:
@@ -42,6 +45,19 @@ def register(areas, add_workspace) -> None:
             mode.add_argument("--record", metavar="UNIT", help="record the versions listed in --checked")
             mode.add_argument("--verify-ready", action="store_true", help="check the route for shared export")
             sub.add_argument("--checked", help="one reviewed ID and reader SHA-256 per line")
+        if name == "pool-export":
+            sub.add_argument("--cards-file", required=True, help="one fact-card ID per line")
+            mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--preview", metavar="DIR", help="write exact portable cards for local review")
+            mode.add_argument("--record", metavar="UNIT", help="record exact reviewed versions under --route")
+            mode.add_argument("--out", metavar="DIR", help="write a verified portable pool package")
+            sub.add_argument("--route", help="route that records checked portable cards")
+            sub.add_argument("--checked", help="one reviewed card ID and portable SHA-256 per line")
+            sub.add_argument("--version", help="package version for --out")
+            sub.add_argument("--terms", help="file containing reuse terms for --out")
+        if name == "pool-verify":
+            sub.add_argument("--package", required=True, help="portable pool package directory")
+            sub.add_argument("--against", help="existing book root to compare for ID conflicts")
         if name in ("closure", "impact", "graph", "html"):
             sub.add_argument("--candidates", action="store_true",
                              help="also follow requires_candidates (unconfirmed dependency candidates)")
@@ -110,6 +126,10 @@ def register(areas, add_workspace) -> None:
         if name == "read":
             sub.add_argument("--language", default="ja", choices=("ja", "en"))
             sub.add_argument("--mathjax-bundle", help=f"MathJax SVG bundle to embed (uses {LOCAL_MATHJAX} if present)")
+            sub.add_argument("--borrow-targets-for", action="append", default=[], metavar="ROUTE",
+                             help="record exact anchor versions for a route that borrows from this reader")
+            sub.add_argument("--borrow-reader", action="append", default=[], metavar="HTML",
+                             help="link borrowed prerequisites to this verified owner HTML")
         if name == "review-input":
             sub.add_argument("--out", required=True, help="new folder for the frozen packets (workspace-relative)")
             sub.add_argument("--kind", default="math", choices=("math", "output"))
@@ -214,6 +234,18 @@ def _csv(value: str | None) -> list | None:
     return [x.strip() for x in value.split(",") if x.strip()] if value else None
 
 
+def _checked_versions(path: Path) -> dict:
+    checked = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        if len(parts) != 2 or parts[0] in checked:
+            raise BookError("Expected distinct ID and SHA-256 pairs in --checked")
+        checked[parts[0]] = parts[1]
+    return checked
+
+
 def run(args) -> int:
     root = _root(args)
     act = args.action
@@ -229,7 +261,8 @@ def run(args) -> int:
                 raise BookError("--from-ready selects the packet; use it without --packet")
             out = receipts.prepare(case, args.packet or "packet-01", args.report, args.producer, args.reviewer,
                                    _path(args, args.next_request) if args.next_request else None, from_ready=args.from_ready)
-            line = f"{out['action']} reviewer={out['reviewer']} assignment={out['assignment']}"
+            line = (f"{out['action']} reviewer={out['reviewer']} assignment={out['assignment']}"
+                    f" instructions={out['instructions']}")
         else:
             if args.producer or args.next_request or args.from_ready or args.packet:
                 raise BookError("--producer, --next-request, --from-ready and --packet are prepare options")
@@ -243,14 +276,7 @@ def run(args) -> int:
         if args.record:
             if not args.checked or args.cards_file:
                 raise BookError("--record needs --checked and no --cards-file")
-            checked = {}
-            for line in _path(args, args.checked).read_text(encoding="utf-8").splitlines():
-                parts = line.split()
-                if not parts:
-                    continue
-                if len(parts) != 2 or parts[0] in checked:
-                    raise BookError("Expected distinct ID and SHA-256 pairs in --checked")
-                checked[parts[0]] = parts[1]
+            checked = _checked_versions(_path(args, args.checked))
             with bk.book_lock(root):
                 receipt = sharing.record_sharing(Book(root, use_cache=False), args.route, args.record, checked)
             rel = _rel(args, receipt)
@@ -279,6 +305,44 @@ def run(args) -> int:
             lines += [f"{row['id']} {row['sha256']} {row['status']}" for row in rows]
         _emit(args, {"counts": totals, "cards": rows}, lines)
         return 0
+    if act == "pool-export":
+        from . import book_pool
+        if (args.record and not (args.route and args.checked)) or (not args.record and (args.route or args.checked)):
+            raise BookError("Use --route and --checked together with --record")
+        if (args.out and not args.version) or (not args.out and (args.version or args.terms)):
+            raise BookError("Use --version and optional --terms with --out")
+        seeds = _path(args, args.cards_file).read_text(encoding="utf-8").split()
+        if args.record:
+            checked = _checked_versions(_path(args, args.checked))
+            with bk.book_lock(root):
+                book = Book(root, use_cache=False)
+                rows, _ = book_pool.select(book, seeds)
+                receipt = book_pool.record(book, args.route, args.record, rows, checked)
+            _emit(args, {"receipt": _rel(args, receipt), "count": len(checked)},
+                  [f"POOL_RECORDED {len(checked)} {_rel(args, receipt)}"])
+            return 0
+        rows, missing = book_pool.select(Book(root, use_cache=False), seeds)
+        if args.out:
+            target = _path(args, args.out)
+            terms = _path(args, args.terms).read_text(encoding="utf-8") if args.terms else None
+            result = book_pool.export(rows, missing, seeds, target, args.version, terms)
+            _emit(args, {**result, "package": str(target)}, [f"POOL_EXPORTED {result['cards']} {target}"])
+            return 0
+        if args.preview:
+            book_pool.preview(rows, _path(args, args.preview))
+        report = [{key: value for key, value in row.items() if key != "content"} for row in rows] + missing
+        ready = sum(row["status"] == "ready" for row in report)
+        lines = [f"POOL_SCOPE ready={ready} blocked={len(report) - ready}"]
+        lines += [f"{row['id']} {row.get('sha256', '-')} {row['status']} via={row['requested_by']}" for row in report]
+        _emit(args, {"ready": ready, "cards": report}, lines)
+        return 0
+    if act == "pool-verify":
+        from . import book_pool
+        result = book_pool.verify(_path(args, args.package), _path(args, args.against) if args.against else None)
+        _emit(args, result, [f"POOL_VERIFIED {result['cards']} matching={len(result['matching'])} "
+                            f"conflicts={len(result['conflicts'])} terms={'set' if result['terms_set'] else 'unset'}"]
+              + [f"POOL-CONFLICT {cid}" for cid in result["conflicts"]])
+        return int(bool(result["conflicts"]))
     book = Book(root)
     if act == "check":
         res = bk.check(book, args.route)
@@ -403,11 +467,20 @@ def run(args) -> int:
         from .book_html import build_page, write_page
         name = args.name
         if act == "read":
-            from .book_reader import build_reader
+            from .book_reader import ReaderBorrowTargets, build_reader
             bundle_path = _path(args, args.mathjax_bundle or LOCAL_MATHJAX)
             bundle = bundle_path.read_text(encoding="utf-8") if args.mathjax_bundle or bundle_path.is_file() else None
-            page = build_reader(book, args.route, language=args.language, mathjax_bundle=bundle)
             name = name or f"book-{args.route}"
+            output = _path(args, args.out) if args.out else args.workspace / "output" / f"{name}.html"
+            borrow_readers = {}
+            for path in args.borrow_reader:
+                source = _path(args, path)
+                if source == output.resolve():
+                    raise BookError("the owner reader and output must be separate HTML files")
+                link = "./" + quote(relpath(source, output.parent))
+                borrow_readers[link] = ReaderBorrowTargets(source.read_text(encoding="utf-8"))
+            page = build_reader(book, args.route, language=args.language, mathjax_bundle=bundle,
+                                borrow_targets_for=args.borrow_targets_for, borrow_readers=borrow_readers)
         else:
             book.use_candidates = args.candidates
             page = build_page(book, args.route, args.slice_)

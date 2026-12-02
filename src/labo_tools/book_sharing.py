@@ -23,17 +23,34 @@ LOCAL_INPUT = re.compile(
 
 
 def public_text(card):
-    """Return the reader body; the declared course convention also prints its scope."""
+    """Return the public reader body, omitting internal proof techniques."""
     keys = fields(card)
     if card.id == "conv-set-proof-writing" and "scope" in card.sections:
         keys = (*keys, "scope")
-    return {key: card.sections[key] for key in keys if key in card.sections}
+    return {key: card.sections[key] for key in keys if key in card.sections and key != "pattern"}
+
+
+def proof_reference_links(text):
+    """Render validated proof references as links between flat reader Markdown files."""
+    def render(match):
+        targets = [part.strip() for part in match[1].split(",")]
+        if not all(bk.ID_RE.fullmatch(target) for target in targets):
+            return match[0]
+        return "（" + "、".join(f"[{target}](./{target}.md)" for target in targets) + "）"
+
+    return bk.BY_RE.sub(render, text)
+
+
+def card_reference_links(text):
+    """Render canonical [[card-id]] mentions as ordinary flat Markdown links."""
+    return bk.MENTION_RE.sub(lambda match: f"[{match[1]}](./{match[1]}.md)", text)
 
 
 def public_markdown(card):
     meta = {key: card.meta[key] for key in PUBLIC_META if key in card.meta}
     titles = {key: ja for key, ja, _ in card.template.required + card.template.optional + (bk.BODY,)}
-    body = "\n\n".join(f"## {titles[key]}\n\n{text}" for key, text in public_text(card).items())
+    body = "\n\n".join(f"## {titles[key]}\n\n{card_reference_links(proof_reference_links(text))}"
+                      for key, text in public_text(card).items())
     return bk.dump_card(meta, body)
 
 
@@ -99,6 +116,12 @@ def record_sharing(book, route, unit, checked):
     for cid, digest in checked.items():
         if digest != public_digest(scope[cid]):
             raise bk.BookError(f"SHARE-CHANGED {cid}: review its current reader version")
+    return write_receipt(book, route, unit, checked)
+
+
+def write_receipt(book, route, unit, checked):
+    if not bk.ID_RE.fullmatch(route) or not bk.ID_RE.fullmatch(unit) or not checked:
+        raise bk.BookError("Use stable route and unit names and at least one checked card")
     directory = book.root / "route" / route / "share"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{unit}.json"
@@ -154,6 +177,11 @@ def require_shareable(book, route):
     checked = _receipts(book)
     scope = placed | _used_borrows(book, placed, verify=True)
     for cid, card in scope.items():
+        for text in public_text(card).values():
+            for group in bk.BY_RE.findall(text):
+                for target in (part.strip() for part in group.split(",")):
+                    if target not in scope:
+                        raise bk.BookError(f"SHARE-DEPENDENCY {cid}: missing linked Markdown card {target}")
         if LOCAL_INPUT.search(public_markdown(card)):
             raise bk.BookError(f"SHARE-LOCAL-INPUT {cid}: resolve the local path or separately package the asset")
     pending = [cid for cid, card in scope.items() if public_digest(card) not in checked.get(cid, ())]

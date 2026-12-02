@@ -39,17 +39,22 @@ labo book review-receipt prepare --from-ready --case CASE --root BOOK \
     --reviewer REVIEWER --next-request AFTER_PASS_REQUEST
 ```
 
-`DISPATCH` writes the assignment. `PREPARED` reuses the identical assignment. On resumption, reconcile
+`DISPATCH` writes the assignment and `review-return.md`, a handoff with the assigned reviewer, report path and the
+exact footer for a fully checked clean return. `PREPARED` reuses the identical assignment. On resumption, reconcile
 that worker's dispatch or completion with the host before doing the next action.
 
-The defaults are `input/packet-01` and `result/math-review.md`. Give the reviewer the case, assignment and
-report path. The reviewer writes the normal report and ends a complete pass with two lines, after the
+The defaults are `input/packet-01` and `result/math-review.md`. Give the reviewer the original blind request, case and
+generated return instructions. The reviewer writes the normal report and ends a complete pass with two lines, after the
 evidence and checks. Include every fully reviewed ID once, separated by commas. Omit context-only IDs.
 
 ```text
 REVIEWER: host-reviewer-id
 RESULT: pass CHECKED: def-example,thm-example,proof-thm-example FINDINGS: none
 ```
+
+Before returning a clean complete report, the reviewer runs `check` with the same case, book root and assigned ID.
+It checks the exact scope and format without registering anything. The reviewer corrects any formatting error in
+their own report. Findings or partial reviews use the ordinary intake path and list only the IDs actually reviewed.
 
 At completion, use the reviewer's ID from the **host** and the normal project guard for this write. This
 identity check relies on the coordinator pairing the host's assignment and completion. Keep the assignment
