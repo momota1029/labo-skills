@@ -18,6 +18,15 @@
   }
 
   document.addEventListener('click', event => {
+    const close = event.target.closest?.('[data-close-proof]');
+    if (close) {
+      const proof = close.closest('details.proof');
+      const summary = proof.querySelector(':scope > summary');
+      proof.open = false;
+      summary.focus({ preventScroll: true });
+      proof.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     const link = event.target.closest?.('a');
     const href = link?.getAttribute('href');
     if (!href?.startsWith('#')) return;

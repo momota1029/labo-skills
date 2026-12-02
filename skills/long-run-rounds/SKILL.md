@@ -25,7 +25,8 @@ description: Set up, restart, monitor and correct unattended long runs in which 
 親は軽い調整役とし、worker の能力は作業の役割で指定する。
 返却待ちはホストの完了通知に預ける。起床は通知欠落・受付期限に対する復旧用とし、状態の変化がない待機では
 ガードや進行票の読取を繰り返さない。カードの固定ケースで単一の数学パケットが全読範囲を覆う場合は、
-配付前に READY から[機械受領](../book-harness/references/review-receipt.md)を準備する。全対象が所見なしの返却では
+配付前に READY から[機械受領](../book-harness/references/review-receipt.md)を準備し、生成した `review-return.md` を担当に渡す。
+所見なしの完全確認では、担当が返却前に読取専用の `check` で版・ID・末尾の書式を照合する。全対象が所見なしの返却では
 ホストの通知から受領し、表示された一件を次に回す。導入試行では同じ規模の完了単位あたりの返却から次の配付までの時間、
 親・受領担当のモデル呼出、新規入力、キャッシュ入力、出力とレビュー被覆を採る。ホストの利用枠は実測できる場合に別に記録する。
 

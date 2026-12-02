@@ -177,14 +177,29 @@ mjx-container.cl-msel,.katex.cl-msel{background:Highlight;color:HighlightText;bo
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     };
-    const toggle = el('button', {textContent: openLabel});
-    toggle.onclick = () => {
-      const proofs = [...document.querySelectorAll('details.proof')];
-      const open = proofs.some(proof => !proof.open);
-      proofs.forEach(proof => { proof.open = open; });
-      toggle.textContent = open ? closeLabel : openLabel;
-    };
-    readerBar.append(download, toggle);
+    readerBar.append(download);
+    const proofs = [...document.querySelectorAll('details.proof')];
+    if (proofs.length) {
+      const toggle = el('button');
+      const hidden = proof => proof.closest('details:not([open])');
+      const updateToggle = () => { toggle.textContent = proofs.some(hidden) ? openLabel : closeLabel; };
+      toggle.onclick = () => {
+        if (proofs.some(hidden)) {
+          for (const proof of proofs) {
+            let fold;
+            while ((fold = hidden(proof))) fold.open = true;
+          }
+        } else {
+          proofs.forEach(proof => { proof.open = false; });
+        }
+        updateToggle();
+      };
+      document.addEventListener('toggle', event => {
+        if (event.target instanceof HTMLDetailsElement) updateToggle();
+      }, true);
+      updateToggle();
+      readerBar.append(toggle);
+    }
     let timer;
     document.addEventListener('selectionchange', () => {
       clearTimeout(timer);

@@ -15,7 +15,8 @@ ASSIGNMENT = "review-assignment.json"
 MANIFEST = "manifest.json"
 RECEIPT = "review-receipt.json"
 READY = "READY.json"
-CLEAN_PASS = re.compile(r"RESULT: pass CHECKED: ([a-z0-9,-]+) FINDINGS: none")
+RETURN_INSTRUCTIONS = "review-return.md"
+CLEAN_PASS = re.compile(r"RESULT: pass CHECKED: ([a-z0-9-]+(?:[ \t]*,[ \t]*[a-z0-9-]+)*) FINDINGS: none")
 
 
 def _object(path: Path) -> dict:
@@ -38,13 +39,16 @@ def _inside(root: Path, relative: str) -> Path:
     return target
 
 
-def inspect_case(case: Path, packet: str) -> tuple[dict, dict]:
+def inspect_case(case: Path, packet: str, *, freeze: dict | None = None) -> tuple[dict, dict]:
     """Verify frozen file bytes and return the full scope and frozen pool cards."""
     case = case.resolve()
     if not re.fullmatch(r"packet-[0-9]+", packet):
         raise BookError("expected a packet name such as packet-01")
     manifest_path = f"input/{packet}/{MANIFEST}"
-    freeze = _object(_inside(case, FREEZE))
+    freeze = _object(_inside(case, FREEZE)) if freeze is None else freeze
+    if any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+           for digest in freeze.values()):
+        raise BookError("freeze must be a flat map of case-relative paths to full SHA-256 values")
     for required in (SCOPE, manifest_path, f"input/{packet}/cards.md"):
         if required not in freeze:
             raise BookError(f"freeze does not cover {required}")
@@ -98,8 +102,19 @@ def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def _ready_math(case: Path, freeze_hash: str) -> tuple[dict, dict, str]:
-    ready = _object(_inside(case, READY))
+def _return_instructions(report: str, reviewer: str, full: dict) -> str:
+    ids = ",".join(full)
+    return (f"# Return the independent math review\n\nWrite your evidence and verdict to `{report}`.\n"
+            "The exact full scope is listed below. Check the mathematics and applications before recording any verdict.\n"
+            "If you completely checked every listed card and found no issues, use this footer and run the "
+            "read-only `book review-receipt check` for this case and assigned reviewer before returning.\n\n"
+            f"```text\nREVIEWER: {reviewer}\nRESULT: pass CHECKED: {ids} FINDINGS: none\n```\n\n"
+            "For findings or partial coverage, report only the IDs actually checked and the located issues or missing evidence. "
+            "Use normal intake for that report.\n")
+
+
+def _ready_math(case: Path, freeze_hash: str, ready: dict | None = None) -> tuple[dict, dict, str]:
+    ready = _object(_inside(case, READY)) if ready is None else ready
     if ready.get("state") != "READY_REVIEW":
         raise BookError("READY.json must name a prepared math review")
     if ready.get("freeze_sha256") != freeze_hash:
@@ -120,6 +135,32 @@ def _ready_math(case: Path, freeze_hash: str) -> tuple[dict, dict, str]:
     if len(manifest.parts) != 3 or manifest.parts[0] != "input" or manifest.name != MANIFEST:
         raise BookError("READY.json must name input/packet-NN/manifest.json")
     return ready, math, manifest.parts[1]
+
+
+def _require_ready_scope(case: Path, ready: dict, ready_math: dict, full: dict) -> None:
+    advertised = ready_math.get("scope")
+    expected = len(full) if type(advertised) is int else {cid: entry["fp"] for cid, entry in full.items()}
+    if advertised != expected:
+        raise BookError("READY.json math scope differs from the complete frozen packet")
+    if ready.get("route") != _object(case / SCOPE)["route"]:
+        raise BookError("READY.json route differs from the frozen scope")
+
+
+def inspect_ready(case: Path, *, ready: dict | None = None, freeze: dict | None = None) -> tuple[str, dict]:
+    """Verify a complete math handoff before it is assigned, optionally from staged metadata."""
+    case = case.resolve()
+    digest = _sha(_inside(case, FREEZE)) if freeze is None else hashlib.sha256(_json(freeze).encode()).hexdigest()
+    ready, math, packet = _ready_math(case, digest, ready)
+    request = math.get("request")
+    if not isinstance(request, str) or not request:
+        raise BookError("READY.json must name the current math review request")
+    path = _inside(case, request)
+    pinned = _object(case / FREEZE) if freeze is None else freeze
+    if path.relative_to(case).as_posix() not in pinned:
+        raise BookError(f"freeze does not cover {request}")
+    full, _ = inspect_case(case, packet, freeze=pinned)
+    _require_ready_scope(case, ready, math, full)
+    return packet, full
 
 
 def prepare(case: Path, packet: str, report: str, producer: str | None, reviewer: str,
@@ -148,18 +189,15 @@ def prepare(case: Path, packet: str, report: str, producer: str | None, reviewer
         raise BookError(f"next request not found: {next_request}")
     full, _ = inspect_case(case, packet)
     if ready is not None:
-        advertised = ready_math.get("scope")
-        expected = len(full) if type(advertised) is int else {cid: entry["fp"] for cid, entry in full.items()}
-        if advertised != expected:
-            raise BookError("READY.json math scope differs from the complete frozen packet")
-        if ready.get("route") != _object(case / SCOPE)["route"]:
-            raise BookError("READY.json route differs from the frozen scope")
+        _require_ready_scope(case, ready, ready_math, full)
     if _sha(case / FREEZE) != freeze_hash:
         raise BookError("freeze changed while preparing the assignment")
     continuation = {"path": str(next_request), "sha256": _sha(next_request)} if next_request else None
     data = {"version": 1, "packet": packet, "freeze": freeze_hash, "report": report,
             "producer": producer, "reviewer": reviewer, "next_request": continuation}
     path = _inside(case, ASSIGNMENT)
+    instructions = _inside(case, RETURN_INSTRUCTIONS)
+    text = _return_instructions(report, reviewer, full)
     with book_lock(case):
         if path.exists():
             if _object(path) != data:
@@ -168,9 +206,16 @@ def prepare(case: Path, packet: str, report: str, producer: str | None, reviewer
         else:
             if report_path.exists():
                 raise BookError("prepare the assignment before the review report exists")
-            atomic_text(path, _json(data))
             action = "DISPATCH"
-    return {"action": action, "reviewer": reviewer, "assignment": str(path), "cards": len(full)}
+        if instructions.exists():
+            if instructions.read_text(encoding="utf-8") != text:
+                raise BookError("return instructions differ from the fixed assignment")
+        else:
+            atomic_text(instructions, text)
+        if action == "DISPATCH":
+            atomic_text(path, _json(data))
+    return {"action": action, "reviewer": reviewer, "assignment": str(path),
+            "instructions": str(instructions), "cards": len(full)}
 
 
 def _matches(frozen, live) -> bool:
@@ -202,7 +247,7 @@ def _checked_report(path: Path, reviewer: str, full: dict) -> str:
     match = CLEAN_PASS.fullmatch(lines[-1])
     if not match:
         raise BookError("send findings, partial checks and ambiguous reports to manual intake")
-    checked = match[1].split(",")
+    checked = [cid.strip() for cid in match[1].split(",")]
     if len(checked) != len(full) or set(checked) != set(full):
         raise BookError("checked IDs must match the nonempty full scope exactly")
     return hashlib.sha256(report).hexdigest()

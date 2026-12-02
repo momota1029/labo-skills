@@ -73,6 +73,7 @@ books and papers, use the [reuse check](../knowledge-dependencies/SKILL.md#reuse
 - Give readers the shared book/paper reading layout with `book read`. Use `book html` for card searches and
   dependency inspection. See [views](references/views.md) for local output and comment handoff.
 - For cards intended to be shared, use the [sharing workflow](references/sharing.md) at the first freeze.
+- To hand off cards as a pool for other projects, use [pool-export and pool-verify](references/sharing.md#sharing-a-reusable-pool).
 - Read [building](references/building.md) before the first reader-facing PDF. It connects the cards to the
   project's actual build, typed references, colors, indexes and output checks.
 - Running source-backed units unattended, including bounded handoffs and reuse of checked scope and output after repairs: [rounds](references/rounds.md#parent-model-and-per-round-cost).

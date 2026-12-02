@@ -16,9 +16,26 @@ copy supports touch selection, comment export, and a control to expand all proof
 The book supplies the displayed kind and number of each target. Compare HTML and PDF
 from the same route when handing off both. Where a project uses custom PDF counters, compare with
 those actual numbers. Check a section link, a typed reference, a folded proof and a selection
-comment on the first assembled preview. Later check the changed content and affected controls.
+comment on the first assembled preview. For a continuous route, open a selected proof at its statement,
+close it from the end, and check that focus returns to the same proof control. Check that Appendix A
+and numbered equations can still open the correct proof. Later check the changed content and affected controls.
 Comments carry the selected text, the source card and the reading version. In a folded proof,
 the comment points to the proof card. Apply reader-text corrections to the cards and regenerate.
+
+### Links across volumes
+
+For local HTML, build the owning route from the same book snapshot and give it the consuming route. Then pass
+that owner HTML to the consuming route. Keep the two files together in a preview directory.
+
+```sh
+labo book read --route volume-a --borrow-targets-for volume-b --out PREVIEW/volume-a.html
+labo book read --route volume-b --borrow-reader PREVIEW/volume-a.html --out PREVIEW/volume-b.html
+```
+
+A reference links to the owner only when the borrowing declaration matches the version in the owner HTML and
+that card has a unique anchor. Otherwise the reference keeps the readable card name. Confirm one real prerequisite
+link from the consumer proof to the matching owner card. The proof still states the definition or condition it uses.
+The local output's links depend on the companion HTML staying in the same relative position.
 
 ## Card and dependency tools
 

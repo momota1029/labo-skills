@@ -6,17 +6,20 @@ import hashlib
 import html
 import re
 from collections import Counter
+from html.parser import HTMLParser
 from itertools import groupby
 from pathlib import Path
 
-from .book import (BOLD_MD, BY_RE, LIST_LINE, MENTION_RE, Book, Card, card_environment, card_label,
+from .book import (BOLD_MD, BY_RE, ID_RE, LIST_LINE, MENTION_RE, Book, BookError, Card, card_environment, card_label,
                    require_route_dependencies, route_outline)
+from .book_borrows import OWNER_ID, VERSION, BorrowSnapshots, declarations
 from .book_html import INDEX_MACROS, MATHJAX
 from .book_review import MATH
 from .book_equations import Equations, TEX_REF, display_math, fields
 from .reading_page import render_reading_page
 
 FRAGMENT_ASSET = Path(__file__).resolve().parent / "assets/book_reader_links.js"
+BORROW_TARGET = "book-borrow-target"
 
 NAMES = {
     "ja": {"axiom": "公理", "corollary": "系", "definition": "定義", "example": "例", "exercise": "演習",
@@ -107,8 +110,52 @@ def _identity(card: Card, seen: set[str]) -> str:
     return f'{anchor} data-card="{cid}"'
 
 
+def _borrow_pins(cards):
+    for _, entry in declarations(cards):
+        if isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ("owner", "card", "version")):
+            yield entry["owner"], entry["card"], entry["version"]
+
+
+class ReaderBorrowTargets(HTMLParser):
+    def __init__(self, page: str):
+        super().__init__()
+        self.anchors = Counter()
+        self.card_anchors = set()
+        self.pins = set()
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if cid := attrs.get("id"):
+            self.anchors[cid] += 1
+            if attrs.get("data-card") == cid:
+                self.card_anchors.add(cid)
+        if tag != "meta" or attrs.get("name") != BORROW_TARGET:
+            return
+        parts = (attrs.get("content") or "").split()
+        if (len(parts) == 3 and OWNER_ID.fullmatch(parts[0]) and ID_RE.fullmatch(parts[1])
+                and VERSION.fullmatch(parts[2])):
+            self.pins.add(tuple(parts))
+
+
+def _owner_targets(book, route, shown, consumers):
+    snapshots = BorrowSnapshots(book)
+    pins = set()
+    for consumer in consumers:
+        sequence = book.sequence(book.load_route(consumer))
+        cards = (book.cards[entry["id"]] for entry in sequence if entry["id"] in book.cards)
+        for owner, cid, pin in _borrow_pins(cards):
+            if owner != route:
+                continue
+            if cid not in shown or snapshots.version(owner, cid) != pin:
+                raise BookError(f"cannot export {owner}/{cid}: the {consumer} borrow does not match this reader")
+            pins.add((owner, cid, pin))
+    return "".join(f'<meta name="{BORROW_TARGET}" content="{html.escape(" ".join(pin))}">' for pin in sorted(pins))
+
+
 def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle: str | None = None,
-                 tex_numbers: dict[str, str] | None = None) -> str:
+                 tex_numbers: dict[str, str] | None = None, borrow_targets_for=(),
+                 borrow_readers: dict[str, ReaderBorrowTargets] | None = None) -> str:
     """Use the L4 reading order, with the same shared counter as the default TeX build."""
     names = NAMES[language]
     data = book.load_route(route)
@@ -119,6 +166,13 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
     require_route_dependencies(book, data, sequence)
     entries = [e for e in sequence if e["id"] in cards and cards[e["id"]].kind.startswith(("A", "B"))]
     shown = {e["id"] for e in entries}
+    external = {}
+    if borrow_readers:
+        targets = {pin: path for path, reader in borrow_readers.items() for pin in reader.pins
+                   if pin[1] in reader.card_anchors and reader.anchors[pin[1]] == 1}
+        for pin in _borrow_pins(cards[cid] for cid in shown):
+            if pin in targets:
+                external[pin[1]] = (targets[pin], *pin)
     labels = {card_label(cards[cid]): cid for cid in shown}
     typed = data.get("typed_navigation", False)
     equations = Equations([cards[e["id"]] for e in entries], strict=typed, enabled=typed)
@@ -155,7 +209,13 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
         else:
             label = refs.get(cid, str(cards[cid].meta.get("title") or cid) if cid in cards else cid)
         label = html.escape(label)
-        return f'<a class="ref" href="#{html.escape(cid)}">{label}</a>' if cid in shown or cid in eq_numbers else label
+        if cid in shown or cid in eq_numbers:
+            return f'<a class="ref" href="#{html.escape(cid)}">{label}</a>'
+        if cid in external:
+            path, owner, _, version = external[cid]
+            return (f'<a class="ref book-borrow-ref" href="{html.escape(path)}#{cid}" '
+                    f'title="{owner}" data-borrow-version="{version}">{label}</a>')
+        return label
 
     def content(card, keys):
         marked = []
@@ -195,9 +255,12 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
         return guidance(card, (key for key in fields(card) if key in ("overview", "pattern")),
                         identity=f' data-card="{html.escape(card.id)}"')
 
-    def proof(card, identity, title):
-        return (f'{proof_guide(card)}<details class="proof"{identity}><summary>{title}</summary>'
-                f'{proof_steps(card)}</details>')
+    def proof(card, title, *, intro=""):
+        label = "証明を閉じる" if ja else "Close proof"
+        close = f'<button type="button" class="book-proof-close" data-close-proof>{label}</button>' if continuous else ""
+        before = "" if continuous else proof_guide(card)
+        return (f'{before}<details class="proof"{_identity(card, seen)}><summary>{title}</summary>'
+                f'{intro}{proof_steps(card)}{close}</details>')
 
     def guidance(card, keys, *, identity=""):
         labels = {key: ja_label if ja else en for key, ja_label, en in card.template.optional}
@@ -286,9 +349,11 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
                 elif card.id in key_ids and card.kind != "A3":
                     body.extend(statement(card, key=True))
                     for proof_card in proofs_by_claim.get(card.id, ()):
+                        if proof_card.id in seen:
+                            continue
                         body.append(proof_guide(proof_card))
-                        label = "詳しい証明（付録 A）" if ja else "Full proof (Appendix A)"
-                        body.append(f'<p class="book-detail-link"><a href="#{html.escape(proof_card.id)}">{label}</a></p>')
+                        label = "詳しい証明" if ja else "Full proof"
+                        body.append(proof(proof_card, label))
                     body.append("</article>")
                 else:
                     supplements.append(card)
@@ -301,11 +366,12 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
                 for card in supplements:
                     if card.kind == "A3":
                         owner = card.meta.get("proves")
-                        back = " " + link(owner) if owner else ""
-                        identity = _identity(card, seen)
-                        overview = "" if owner in all_key_ids else proof_guide(card)
-                        appendix.append(f'<article class="proof"{identity}><h4>{names["proof"]}{back}</h4>'
-                                        f'{overview}{proof_steps(card)}</article>')
+                        if owner in all_key_ids:
+                            appendix.append(f'<p class="book-detail-link">{link(card.id)}</p>')
+                        else:
+                            title = f'{names["proof"]} {html.escape(refs[owner])}' if owner in refs else names["proof"]
+                            claim = f'<p class="book-detail-link">{link(owner)}</p>' if owner else ""
+                            appendix.append(proof(card, title, intro=claim + proof_guide(card)))
                     elif card.kind.startswith("B"):
                         appendix.append(f'<section class="prose"{_identity(card, seen)}>{content(card, fields(card))}</section>')
                     else:
@@ -323,12 +389,12 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
             elif card.kind == "A3":
                 owner = str(card.meta.get("proves", ""))
                 title = f'{names["proof"]} {link(owner)}' if owner else names["proof"]
-                body.append(proof(card, _identity(card, seen), title))
+                body.append(proof(card, title))
             else:
                 body.extend(statement(card))
                 while index < len(items) and items[index].kind == "A3" and items[index].meta.get("proves") == card.id:
                     following = items[index]
-                    body.append(proof(following, _identity(following, seen), names["proof"]))
+                    body.append(proof(following, names["proof"]))
                     index += 1
                 body.append("</article>")
     if continuous:
@@ -386,8 +452,13 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
              ".reader-section-lead p{margin-top:.4em}"
              ".card.book-key{border-width:0 0 0 3px;border-radius:0;margin:1.35em 0}"
              ".book-detail-link{font-size:.85em}.book-detail-fold{margin:1em 0}"
-             ".book-detail-fold>summary{cursor:pointer;color:var(--accent);font-weight:600}</style>")
+             ".book-detail-fold>summary,.card.book-key>.proof>summary{cursor:pointer;color:var(--accent);font-weight:600}"
+             ".book-proof-close{font:inherit;font-size:.85em;padding:.25em .7em;cursor:pointer;"
+             "border:1px solid var(--rule);border-radius:4px;background:var(--box);color:var(--fg)}"
+             "@media(pointer:coarse){.book-proof-close{min-height:44px}}</style>")
     page = render_reading_page(heading, language, "".join(toc), style + text, mathjax=MATHJAX,
                                mathjax_bundle=mathjax_bundle, width_em=36, version=f"{route} / {digest}")
+    if borrow_targets_for:
+        page = page.replace("</head>", _owner_targets(book, route, shown, borrow_targets_for) + "</head>", 1)
     script = FRAGMENT_ASSET.read_text(encoding="utf-8")
     return page.removesuffix("</body></html>") + f"<script>\n{script}</script></body></html>"
