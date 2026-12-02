@@ -131,6 +131,11 @@ relayout();
 DIRECTION_ORDER = ["down", "up", "mixed", "none"]
 
 
+def _script_json(obj):
+    """JSON for a <script type="application/json"> block, with "</" escaped so it cannot close the tag."""
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+
+
 def claim_facets(P, cid):
     """What a statement is about, as the reader would pick it: targets, compounds, directions, systems."""
     c = P.claims[cid]
@@ -322,7 +327,7 @@ def body(P, point=None):
             + f'<p class="wkcount" id="wkcount" data-order="{"route" if point else "flow"}"></p>'
             + '<div class="wk"><div class="steps">' + "".join(steps) + "</div>"
             + f'<div class="fig">{"".join(figs)}<p class="cap" id="wkcap"></p></div></div>'
-            + f'<script type="application/json" id="wk-data">{json.dumps(data, ensure_ascii=False).replace("</", "<\\/")}</script>'
+            + f'<script type="application/json" id="wk-data">{_script_json(data)}</script>'
             + f"<script>{JS}</script>")
 
 

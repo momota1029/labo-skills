@@ -1779,7 +1779,7 @@ class ReaderLadderTests(unittest.TestCase):
         shared = Path(os.path.realpath(self.tmp.name)) / "shared"
         w(shared / "tm-shared.md", BASE.replace("tm-base", "tm-shared").replace("BASEWORD", "SHAREDWORD")
           .replace("sources: [src-paper-a]", "sources: [src-elsewhere]"))
-        self.cfg(f"\n[terms]\nshared = \"{shared}\"\n")
+        self.cfg(f"\n[terms]\nshared = \"{shared.as_posix()}\"\n")
         P = L.Project(self.r)
         self.assertIn("tm-shared", P.terms)
         self.assertIn("tm-shared", P.shared_terms)

@@ -144,6 +144,11 @@ var m=decodeURIComponent(location.hash).match(/^#el-(.+?)--(.+)$/);if(m)show(m[1
 </script>"""
 
 
+def _script_json(obj):
+    """JSON for a <script type="application/json"> block, with "</" escaped so it cannot close the tag."""
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+
+
 def highlight_css(P):
     rules = []
     for s, hs in P.highlights.items():
@@ -256,6 +261,6 @@ def body(P, out):
     default, _ = P.highlight_set()
     return (f"<style>{CSS}\n{highlight_css(P)}</style>" + highlight_bar(P) + legend
             + f'<div class="dgroot" data-hl="{e(default or "")}">' + "".join(parts) + "</div>"
-            + f'<script type="application/json" id="dg-data">{json.dumps(data, ensure_ascii=False).replace("</", "<\\/")}</script>'
-            + f'<script type="application/json" id="dg-focus">{json.dumps(focus, ensure_ascii=False).replace("</", "<\\/")}</script>'
+            + f'<script type="application/json" id="dg-data">{_script_json(data)}</script>'
+            + f'<script type="application/json" id="dg-focus">{_script_json(focus)}</script>'
             + PANEL_JS)

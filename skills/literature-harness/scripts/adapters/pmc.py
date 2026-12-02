@@ -119,7 +119,7 @@ def figure_files(F, pmcid, hrefs, cache_dir):
         rel = Path("pmc") / pmcid / cand[0].rsplit("/", 1)[-1]
         (cache_dir / rel).parent.mkdir(parents=True, exist_ok=True)
         (cache_dir / rel).write_bytes(data)
-        got[h] = str(rel)
+        got[h] = rel.as_posix()
     return got
 
 

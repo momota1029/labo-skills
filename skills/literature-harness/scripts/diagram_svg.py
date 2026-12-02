@@ -140,8 +140,9 @@ def svg(P, did, dg, focus=None, dynamic=False):
                  else f'<g class="node {cls}" data-el="{e(nid)}" data-dg="{e(did)}"{keys_attr}>')
         fill = n.get("fill") or fill
         lines = str(label).split("\n")
+        bold = ' style="font-weight:600"' if len(lines) > 1 else ""
         txt = "".join(f'<text x="{x:.1f}" y="{y + 4.5 + 15 * (i - (len(lines) - 1) / 2):.1f}" text-anchor="middle"'
-                      f'{" style=\"font-weight:600\"" if i == 0 and len(lines) > 1 else ""}>{e(s)}</text>' for i, s in enumerate(lines))
+                      f'{bold if i == 0 else ""}>{e(s)}</text>' for i, s in enumerate(lines))
         badge = (f'<circle cx="{x + hw - 2:.1f}" cy="{y - hh + 2:.1f}" r="8" fill="#f2d9a6" stroke="#b07d1a"/>'
                  f'<text x="{x + hw - 2:.1f}" y="{y - hh + 6:.1f}" text-anchor="middle" style="font-size:10px">P</text>'
                  if n.get("phospho") else "")

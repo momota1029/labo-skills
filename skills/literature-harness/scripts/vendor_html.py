@@ -200,14 +200,16 @@ def body(P):
         groups = "、".join(g.get("label", "") for g in P.groups_of_item(it)) or (r["group"] or "")
         keys = ", ".join(((desc.get(it["id"]) or {}).get("value") or {}).get("keys") or [])
         cls = " ".join(x for x in ("done" if done else "", "" if r["listed"] else "extra") if x)
+        cls_attr = f' class="{cls}"' if cls else ""
+        link_html = (f'<a href="{e(link["url"])}" target="_blank" rel="noopener">開く</a>' if link else "")
         trs.append(f'<tr data-item="{e(it["id"])}" data-name="{e(str(it.get("name")))}" data-url="{e(link["url"]) if link else ""}"'
                    f' data-keys="{e(",".join(dv.get("keys") or []))}" data-src="{"page" if from_page else "catalogue"}"'
                    f' data-text="{e(str(dv.get("text") or ""))}"'
-                   f'{f" class=\"{cls}\"" if cls else ""}><td>{n}</td><td>{e(str(it.get("name")))}</td>'
+                   f'{cls_attr}><td>{n}</td><td>{e(str(it.get("name")))}</td>'
                    f'<td class="wide">{e(groups)}</td><td>{e(r["review"]["verdict_ja"])}</td>'
                    f'<td class="st">{"製品ページ" if from_page else ("保存済み" if done else "カタログ")}</td>'
                    f'<td class="ks wide">{e(keys)}</td>'
-                   f'<td>{f"<a href=\"{e(link["url"])}\" target=\"_blank\" rel=\"noopener\">開く</a>" if link else ""}</td></tr>')
+                   f'<td>{link_html}</td></tr>')
     sid, groups = groups_of(P)
     bar, gdata = target_bar(rows, groups)
     label = e(cf["label"])

@@ -166,8 +166,9 @@ def overview_svg(P):
             x1 += cw / 2 if x2 > x1 else -cw / 2
             x2 += -cw / 2 - 2 if x2 > x1 else cw / 2 + 2
         tip = f'{ed.get("label", "")}（根拠: Reactome {ed["basis"]} {pw_names.get(ed["basis"], "")}）'
+        line_style = 'marker-end="url(#ar)"' if ed.get("arrow", True) else 'stroke-dasharray="5 4"'
         out.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#7b8794" stroke-width="1.6" '
-                   f'{'marker-end="url(#ar)"' if ed.get("arrow", True) else 'stroke-dasharray="5 4"'}><title>{e(tip)}</title></line>')
+                   f'{line_style}><title>{e(tip)}</title></line>')
     for nid, (x, y) in nodes.items():
         label = titles.get(nid) or (mp.get("labels") or {}).get(nid, nid)
         ext = str(nid).startswith("ext-")
