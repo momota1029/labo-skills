@@ -14,6 +14,7 @@ the current directory.
     python3 cards.py read              # reading page (paper order, large type, comments)
     python3 cards.py impact ID...      # facts and prose to recheck after a change
     python3 cards.py anchor ID         # record current fingerprints in a prose card
+    python3 cards.py fingerprints      # JSON {fact card id: fingerprint} for harnesses that cite these cards
     python3 cards.py terms [FILE] [--assumed PROFILE.json]
     python3 cards.py build [--no-pdf]  # check, TeX, PDF, viewer and reading page in one go
     python3 cards.py watch [--no-pdf]  # rebuild in the background whenever a source file changes
@@ -492,6 +493,15 @@ def cmd_check(h, a):
             print('error:', e)
         print(f'{len(cards)} cards, {len(errors)} errors, {len(warn)} warnings')
     return 1 if errors else 0
+
+
+def cmd_fingerprints(h, a):
+    """Fingerprints of the fact cards (statement and proof), for another harness that cites them as
+    `[evidence.<ns>]` (for example a literature harness comparing the paper's results with prior work)."""
+    cards, _ = load_cards(h)
+    print(json.dumps({c.id: c.fingerprint() for c in sorted(cards.values(), key=lambda c: c.id) if c.is_fact},
+                     ensure_ascii=False, indent=0))
+    return 0
 
 
 def cmd_status(h, a):
@@ -1121,7 +1131,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest='cmd', required=True)
     sp.add_parser('init').add_argument('dir')
     sp.add_parser('check').add_argument('--json', action='store_true')
-    for n in ('status', 'graph', 'html', 'read'):
+    for n in ('status', 'graph', 'html', 'read', 'fingerprints'):
         sp.add_parser(n)
     p = sp.add_parser('render')
     p.add_argument('--sections', type=int, help='only the first N sections')

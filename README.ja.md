@@ -38,6 +38,7 @@
 - [paper-writing](skills/paper-writing/SKILL.md) — 計画・出典・証明の証拠から原稿を書く・直す。
 - [book-harness](skills/book-harness/SKILL.md) — 指定原著や数学の主題から、共有カードで本・講義ノートを組む。
 - [writing-harness](skills/writing-harness/SKILL.md) — 著者が自分で書く論文のハーネス。事実カード、物語と文体の台帳、古くなった文章と読む順序の検査。
+- [literature-harness](skills/literature-harness/SKILL.md) — 一覧の項目（化合物、遺伝子、問題、手法など）について、論文と公開データベースが何を言っているかを出典つきの記録にまとめる。まとめの文・空白の文・研究どうしの関係・印・探し方の台帳・読む順を持ち、図のすべての部品を記録か未確認として描く。method-harness・writing-harness と指紋で相互参照する。ローカルの調べのページと図。
 - [method-harness](skills/method-harness/SKILL.md) — 方法論文を論文順に読む。本文に鍵となる主張、付録に証明と定理・コードの対応。段落ごとの網羅と、引用の原典との照合。
 - [paper-referee](skills/paper-referee/SKILL.md) — 番号つき基準で論文・決定的な証明・説明を監査する。
 - [proof-adversarial-review](skills/proof-adversarial-review/SKILL.md) — 固定した証明を、独立した複数の視点で敵対的に査読する。
