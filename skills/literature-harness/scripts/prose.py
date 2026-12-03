@@ -2,7 +2,7 @@
 """Our own running text, wherever it appears: the glue of a route, the prose of a 言いたいこと, the
 explanation of a term. One form of link does the work: `[[id]]` names a statement, a term, a record or
 a diagram, and `[[id|書き方]]` writes it another way. A term opens where it is read, so a word can be
-explained without leaving the sentence; the long form stays in 付録 D. Nothing is fetched."""
+explained without leaving the sentence; the long form stays in 付録 B. Nothing is fetched."""
 import html as H
 import itertools
 import re
@@ -49,7 +49,7 @@ def term_html(P, tid, shown=None, depth=0):
         return f'<span class="miss">[[{e(tid)}]]</span>'
     word = shown or term_word(P, tid)
     say = t.secs.get("説明") or t.secs.get("Explanation") or ""
-    more = f' <a class="more" href="#d-{e(tid)}">くわしくは付録 D</a>' \
+    more = f' <a class="more" href="appendix-b.html#d-{e(tid)}">くわしくは付録 B</a>' \
         if (t.secs.get("もっと言うと") or t.secs.get("More")) else ""
     fig = sketch.figure(t.get("sketch"), getattr(P, "stencils", {}), t.get("caption"),
                         aria=str(t.get("title") or tid)) if t.get("sketch") else ""
@@ -81,7 +81,7 @@ def html(P, text, known=None, *, terms=True, href=None):
         if i in P.records:
             r = P.records[i]
             s = P.sources.get(r.get("src")) or {}
-            return (f'<a class="note" href="atlas.html#{e(i)}" title="{e(r.get("loc") or "")}">'
+            return (f'<a class="note" href="records.html#{e(i)}" title="{e(r.get("loc") or "")}">'
                     f'{e(shown or s.get("title") or r.get("src") or i)}</a>')
         return f'<span class="miss">[[{e(i)}]]</span>'
 

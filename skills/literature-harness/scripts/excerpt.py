@@ -18,7 +18,7 @@ import tags
 SCORE = {"differs": 100, "mixed": 60, "conflict": 50, "agrees": 10, "nothing": 5}
 STRENGTH = {"common": 3, "conditional": 2, "single": 1}
 REASON_JA = {"differs": "文献の向きが表と違う", "mixed": "文献の向きが割れている", "conflict": "食い違いの文がある",
-             "agrees": "文献の向きが表と合う", "nothing": "この化合物の文がまだない"}
+             "agrees": "文献の向きが表と合う", "nothing": "この項目の文がまだない"}
 
 
 CAND = 12     # how many the machine proposes as candidates of a group
@@ -141,6 +141,12 @@ def bound(P):
             if k != "list" and len(vs) == 1:
                 out[(k, vs[0])] = s
     return out
+
+
+def marked(P, facet, value):
+    """The items a tag value marks now: those kept in its excerpt, or every item of the value when none is kept."""
+    ex = bound(P).get((facet, value))
+    return [i for i in ex.get("items") or [] if P.item(i)] if ex else tags.items_with(P, facet, [value])
 
 
 def for_tag(P, facet, value):

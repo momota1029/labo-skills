@@ -116,6 +116,13 @@ where the reader comments. With `auto_interventions`, items are placed on the no
 mechanism or measured-activity records name. Keep the database skeleton dashed until papers are read;
 the drawing then shows how far the reading has come. Lay out boxes by hand for readability.
 
+**Edge by edge.** `lit.py edge-search --diagram ID` makes one PubMed search for each edge that no statement stands on yet
+(the names of its two ends, `names` and `genes` of the nodes, with `[edge_search].context` and `cap`), writes it into the
+search ledger with `edges: [{diagram, edge}]`, and the element panel then says what was searched for that edge, how many
+were found and how many taken in; an edge nobody found papers for stays dashed and is a gap. Screening stays a decision
+with a reason for every hit; taking in stays with licence checks. `--oa` searches PMC's open-access subset instead (every hit has a licence to read; hits there are ranked by date, not by relevance, so choose by title and keep general-biology hits out unless they name both ends); `--no-context` leaves the project's context out for an edge of general biology. State the capacity (papers in all, papers per edge) before
+taking in, and say what the licence check refused.
+
 Highlight sets (`pool/highlights/<set>.yaml`: groups with a label, a colour and genes or items) colour
 the nodes and the items on every page; the reader switches sets on the page, so a different grouping (a
 vendor's catalogue classes, a pathway, one's own list) needs only another file. Every page also splits by
@@ -233,14 +240,63 @@ is a few items of a group (`excerpt suggest / new / add / drop`, `pool/excerpts.
 by where the pool differs from what the table says, conflicts and strength, and the person adds or takes out —
 an item of another group or none can be added, a dropped one is not offered again. Details in `references/harness.md`.
 
+**Selection.** The items a person ticks (a value of a column of their own table ticks its items; single items are ticked or unticked) are one set that every view answers — map marks, item table, statements, a relation table of what the table says beside what the papers say, and the search ledger. Words come from the project's `role_labels`, not from the skill. Contract and checks in `references/selection.md`.
+
+**What a line rests on.** The lines of a map have four footings, and the harness keeps them apart: a drug on its target is the user's
+own table (given); a target onward (kinase → substrate, receptor → pathway) is what a curated database holds from the literature
+(`lit.py relations-fetch`: SIGNOR relations as records of kind `relation`, each with the papers it rests on, never made up); what a
+drug does to the subject of the survey is the survey's own statements; and where nothing is found there is no line. `diagram-fill`
+puts the relation records on a map's lines (and adds the strongest missing ones), `diagram-build` makes a map from a declaration
+(`pool/map-groups.yaml`: classes of the list, extra boxes, outcomes) with a layered layout and the boxes no relation joins set apart,
+and `diagram-audit` counts which classes of the list no map shows. A node with `detail: <map id>` links to a finer map. The maps
+are levels: the overview shows how the detail maps join and holds every target of the list, the detail maps carry the drugs.
+A declaration of `kind: overview` builds the overview from the detail maps — a few regions by what the targets do (`themes`),
+the boxes of one kind as one box that says what the kind is (`families`; a set inside another joins it), every target of the list
+in some box, the strongest lines box to box with their type (promotes →, inhibits ⊣; statements first, then pathways, then
+relation records), no drug marks (only the counts of the user's tag under a box) — and, with themes, one map for each region
+under it: the region's boxes opened into their targets, a frame a kind, the drugs marked, so the levels match. A declared map of a theme then stays a source only; a map written by a person is a topic map, opened from the
+frames that hold its targets. `check` warns when a class or a box of a part is missing from the overview, or a region from its map. Details in
+`references/harness.md`.
+
+**The maps of a list, in one go.** Build them in this shape unless the user asks otherwise: an overview of a few regions by
+function, with a labelled box and a short description for each kind and enough space to follow the lines; one region map a region
+with the targets and the drugs; topic maps written by a person under the frames; and 通読（地図の順）, the first tab of the
+reader. **Where things sit rests on a source, what acts on what may be coarse**: a kind's and a
+region's place comes from the Reactome hierarchy (`map_ground.py`: the pathways that hold a kind's targets, the top levels a
+region's targets fall under, shown under each frame and title and in the reading; `KIND-PLACE` when a kind sits in a region the
+source does not put it in), while the lines say only promotes or inhibits, the statements carrying the detail. The steps:
+`pathway-sets --source reactome` (memberships and hierarchy, fetched once) → `map-draft --apply` (regions and kinds from the
+source, for a project without an overview; with one, a draft to compare) → rename the regions and kinds in the user's language
+and give each a `note` and a `desc` (what it is, never what the papers found; drafted ones marked so) → `diagram-build` →
+`html` → `check`.
+
+**Where a group's targets gather.** When the user's table sorts drugs into groups (a screen's up / NS / down), the unit to count is
+the target the table gives, not the drug: `lit.py pathway-sets` takes, wide first, the pathway memberships of the project's genes from
+Reactome, WikiPathways, Gene Ontology biological process and SIGNOR (records of kind `pathway-sets`, licences on the source cards),
+and `clusters.html` (`pathway_clusters.py`) shows for every pathway how many of each group's targets are in it, scaled by the group's
+size, with a one-sided test against the other tested targets (BH within source and group). A target hit by drugs of several groups
+carries all of them. Experimental readouts of papers are not part of this count.
+
+**Genes are a layer of their own.** What a drug acts on (its target) is a protein, an enzyme or a class of them, not a gene; never
+rewrite a record's `target` into gene symbols. The genes are joined to the targets by a table (`pool/target-genes.yaml`: a class of the
+list or a target name → the genes that code for it, or `none: reason`; a gene a person did not state is taken from the diagram nodes,
+the items' mechanisms and the target families of `vocab.yaml`; a class with no genes is listed, never guessed). `lit.py genes-fetch`
+takes the NCBI Gene record of each gene in the project's species (`[genes].organism`, default Mus musculus) into `pool/genes.yaml`,
+and `genes.html` shows what each gene is and where the project uses it. A **marker panel** (`pool/marker-panel.yaml`: markers,
+their stage, patterns matched against the records' readouts) becomes `markers.html`: for each marker which way the records say it
+moved and under which operations. The stage of a marker is a placement from the field, marked as not a finding of the pool.
+Details in `references/harness.md`.
+
 **Weight and switching.** Never ship a page that holds the same large thing twice or every card at once: write a
 repeated map once (`paper_html.lighten`), read a large group in parts, and for groups to be switched between, build the
 one-page 作業台 (`[reader].workbench`) in which a switch changes classes, not pages. Keep one owner of the state: the set of marked items; the table, the map's marks, the counts and the cards are all drawn from it, so a person's take-out or add shows everywhere at once and is saved in the background. `lit pages` lists the pages over the
 budget; measure load and switch times in WebKit before saying a page is light. Details in `references/harness.md`.
 
 A reading opens an appendix with `?p=<point>`, and the appendix colours what that reading used, can show
-only that and links back to the reading alone. The tab row (通読 | 通読（一部抜粋） | 付録 A | 付録 B | 付録 C) is
-on the working page and the appendices. The old workbench (`walk.html`) is the extract tab now.
+only that and links back to the reading alone. **The reader** (`reader.html`) is the reading side of the site, built for every
+project: its pages carry only the tab row (通読（地図の順） | 通読 | 通読（一部抜粋） | 付録 A | 付録 B | 付録 C — the first with a
+built overview, the others with maps and statements) and one small 「作業用のページへ」 in the corner; every working page
+(調べ, 記録, 図, 検査…) has 「通読で読む」 at the top right into it. The old workbench (`walk.html`) is the extract tab now.
 
 Relations between sources (`pool/relations.yaml`, each stating where it is read) include `cites`; a
 citation index such as OpenAlex gives the references of each paper, and both direct citations and shared

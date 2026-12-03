@@ -93,9 +93,17 @@ body.onlyused .ap [data-points]:not(.used){display:none}
 """ + prose.CSS
 
 KIND_ORDER = ["outside", "proxy", "choice", "match"]
-TAB_LABELS = [("reading", "通読"), ("extract", "通読（一部抜粋）"), ("a", "付録 A　全体マップ"),
+TAB_LABELS = [("map", "通読（地図の順）"), ("reading", "通読"), ("extract", "通読（一部抜粋）"), ("a", "付録 A　全体マップ"),
               ("b", "付録 B　前提知識"), ("c", "付録 C　資料どうしの関係")]
-FILES = {"extract": "extract.html", "a": "appendix-a.html", "b": "appendix-b.html", "c": "appendix-c.html"}
+SHOWN = ["reading", "extract", "a", "b", "c"]      # the tabs this project has (atlas_html.build sets it; "map" with an overview)
+FILES = {"map": "reader.html", "extract": "extract.html", "a": "appendix-a.html", "b": "appendix-b.html", "c": "appendix-c.html"}
+
+
+def tabs_of(P):
+    """The reader's tabs this project has: 通読（地図の順） with a built overview, the readings and appendices with maps and
+    statements."""
+    return ((["map"] if any((d or {}).get("overview") for d in P.diagrams.values()) else [])
+            + (["reading", "extract", "a", "b", "c"] if P.diagrams and P.claims else []))
 
 
 def pq(pid):
@@ -109,6 +117,10 @@ def tabs(current, pid=None):
     q = f"?p={pid}" if pid else ""
     out = []
     for k, label in TAB_LABELS:
+        if k not in SHOWN:
+            continue
+        if k == "reading" and "map" in SHOWN:
+            label = "通読（言いたいことの順）"
         href = (f"point-{pid}.html" if pid else "reading.html") if k == "reading" else \
             FILES[k] + (q if k != "extract" else "")
         cur = ' aria-current="page"' if k == current else ""
@@ -520,9 +532,9 @@ LAZY_APX_JS = """<script>
 var M=JSON.parse(document.getElementById('lzmap').textContent);window.APL=window.APL||{};
 function load(d,cb){var b=d.querySelector('.lzbody');if(!b||b.dataset.done)return cb&&cb();
  if(b.dataset.busy){b._q.push(cb);return;}b.dataset.busy=1;b._q=[cb];
- var s=document.createElement('script');s.src='ap/'+d.id+'.js';
- s.onload=function(){b.innerHTML=window.APL[d.id]||'';delete window.APL[d.id];b.dataset.done=1;if(window.apxMark)window.apxMark(b);b._q.forEach(function(f){if(f)f();});};
- s.onerror=function(){b.innerHTML='<p class="note">読み込めなかった：ap/'+d.id+'.js（このページと同じ場所に置く）。</p>';b.dataset.busy='';};
+ var s=document.createElement('script');s.src='@SUB@/'+d.id+'.js';
+ s.onload=function(){b.innerHTML=window.APL[d.id]||'';delete window.APL[d.id];b.dataset.done=1;if(window.apxMark)window.apxMark(b);if(window.apkApply)window.apkApply(b);b._q.forEach(function(f){if(f)f();});};
+ s.onerror=function(){b.innerHTML='<p class="note">読み込めなかった：@SUB@/'+d.id+'.js（このページと同じ場所に置く）。</p>';b.dataset.busy='';};
  document.head.appendChild(s);}
 [].forEach.call(document.querySelectorAll('details.lz'),function(d){d.addEventListener('toggle',function(){if(d.open)load(d);});});
 function go(){var id=decodeURIComponent(location.hash.slice(1));if(!id||document.getElementById(id)||!M[id])return;
@@ -532,9 +544,32 @@ window.addEventListener('hashchange',go);go();
 </script>"""
 
 
-def lazy_files(sink, out):
-    """Write the bodies kept in `sink` as scripts under out/ap/; return {anchor id: section id}."""
-    d = out / "ap"
+def lazy_section(html, sink, ident=None):
+    """A section that starts with its own <h2> (the survey's): when it is larger than LAZY_MIN it becomes a closed fold
+    whose body is kept in `sink` (read when opened); otherwise it is returned as it is."""
+    m = re.match(r'<h2(?: id="([^"]+)")?>(.*?)</h2>', html, re.S)
+    if sink is None or not m or len(html) <= LAZY_MIN:
+        return html
+    ident = ident or m.group(1)
+    if not ident:
+        return html
+    sink[ident] = html[m.end():]
+    return (f'<details class="sec lz" id="{e(ident)}"><summary>{m.group(2)}</summary>'
+            f'<div class="lzbody"><p class="note">開くと読み込む。</p></div></details>')
+
+
+def lazy_page_scripts(sink, out, sub):
+    """The map of anchors and the script that reads the bodies, for a page whose sections are in `sink`."""
+    if not sink:
+        return ""
+    where = lazy_files(sink, out, sub)
+    return (f'<script type="application/json" id="lzmap">{json.dumps(where, ensure_ascii=False)}</script>'
+            + LAZY_APX_JS.replace("@SUB@", sub))
+
+
+def lazy_files(sink, out, sub="ap"):
+    """Write the bodies kept in `sink` as scripts under out/<sub>/; return {anchor id: section id}."""
+    d = out / sub
     d.mkdir(parents=True, exist_ok=True)
     for f in d.glob("*.js"):
         f.unlink()
@@ -556,7 +591,7 @@ def appendix_page(P, current, inner, U, sink=None, out=None):
         data["counts"] = {pid: sum(1 for m in re.finditer(r'data-points="([^"]*)"', every) if f" {pid} " in f" {m.group(1)} ")
                           for pid in P.points}
         where = lazy_files(sink, out)
-        lazy = (f'<script type="application/json" id="lzmap">{json.dumps(where, ensure_ascii=False)}</script>' + LAZY_APX_JS)
+        lazy = (f'<script type="application/json" id="lzmap">{json.dumps(where, ensure_ascii=False)}</script>' + LAZY_APX_JS.replace("@SUB@", "ap"))
     return (f"<style>{CSS}</style><div class=\"ap\">{tabs(current)}"
             '<div id="usedbar" hidden></div>' + inner
             + f'</div><script type="application/json" id="pdata">{json.dumps(data, ensure_ascii=False)}</script>'
@@ -631,7 +666,8 @@ def claim_entry(P, cid, U):
         against += ('<p class="note"><b>変わらなかった結果</b>（この文が言い切れる範囲の端）：'
                     + "、".join(f"<code>{e(r)}</code>" for r in nulls) + "</p>")
     uses = use_links(P, U, cid)
-    return (f'<div class="ent" id="a-{e(cid)}" data-points="{e(points_attr(U, "place", cid))}">'
+    its = " ".join(str(x) for x in ((c.get("scope") or {}).get(P.schema["subject"]) or []))
+    return (f'<div class="ent" id="a-{e(cid)}" data-points="{e(points_attr(U, "place", cid))}" data-items="{e(its)}">'
             f'<div class="txt">{e(c.secs.get("文") or c.secs.get("Statement") or cid)}</div>'
             + (f'<div class="pt">要点：{e(point)}</div>' if point else "")
             + f'<p class="note"><span class="chip">{lit.CLASS_JA[lit.classify(P, c.fm)]}</span>{lit.review_chip(P, cid)} '
@@ -646,16 +682,31 @@ def appendix_a(P, U, sink=None):
     steps = walk_html.walk_data(P)
     parts = ['<h2>付録 A　全体マップ</h2><p class="note">この調べものが持っているものを全部。通読から開くと、その通読が使ったものに色が付く。'
              '折りたたみは節の単位まで。</p>']
+    import diagram_svg, picker
+    bar_html, bar_js = picker.bar(P)
+    if bar_html:
+        parts.append(f"<style>{diagram_svg.DYN_CSS}</style>" + bar_html + diagram_svg.PLACE_JS)
+    import pathway_clusters as PC
+    cl_html, cl_data = PC.sections(P, "appendix")
+    if cl_html:
+        parts.append('<p id="pwcap" class="note"></p>')
     # A.1 every pathway figure
-    figs = []
-    for did, dg in P.diagrams.items():
+    import overview_map as OV
+    figs, index = [], []
+    for k, (did, dg) in enumerate(P.diagrams.items()):       # one fold a map (the first open), its list of statements folded inside it
         using = [cid for cid, st in steps.items() if st.get("diagram") == did]
-        figs.append(f'<div class="ent" id="dg-{e(did)}"><h4>{e(dg.get("title") or did)} <code class="note">{e(did)}</code></h4>'
-                    f'<div class="fx" data-dg="{e(did)}">{diagram_svg.svg(P, did, dg)}</div>'
-                    f'<p class="uselink">この図に載る文：'
-                    + ("、".join(f'<a href="#a-{e(c)}">{e(c)}</a>' for c in using) or "なし")
-                    + f'　<a href="diagrams.html#{e(did)}">要素を押して記録を見る</a></p></div>')
-    parts.append(fold(f"A.1　経路図（{len(P.diagrams)} 枚）", "".join(figs), True, "a-maps"))
+        title = dg.get("title") or did
+        index.append(f'<a href="#dg-{e(did)}">{e(title)}</a>')
+        figs.append(f'<details class="dgf" id="dg-{e(did)}"{" open" if k == 0 else ""}><summary>{e(title)} '
+                    f'<span class="note">（箱 {len(dg.get("nodes") or {})}・線 {len(dg.get("edges") or [])}）</span> <code class="note">{e(did)}</code>{OV.button(P, did)}</summary>'
+                    f'<div class="fx" data-dg="{e(did)}">{diagram_svg.svg(P, did, dg, dynamic=bool(bar_html))}</div>'
+                    f'<details class="uses"><summary class="note">この図に載る文（{len(using)}）</summary><p class="uselink">'
+                    + ("、".join(f'<a href="#a-{e(c)}">{e(c)}</a>' for c in using) or "なし") + '</p></details>'
+                    f'<p class="note"><a href="diagrams.html#dg-{e(did)}">要素を押して記録を見る</a></p></details>')
+    css = ('<style>details.dgf{border:1px solid var(--line,#d9dee4);border-radius:8px;margin:8px 0;padding:0 10px;background:#fff}'
+           'details.dgf>summary{cursor:pointer;padding:8px 0;font-weight:600}</style>')
+    parts.append(fold(f"A.1　経路図（{len(P.diagrams)} 枚）", css + '<p class="note">地図：' + "・".join(index)
+                      + '（名前を押すと、その地図が開く）</p>' + OV.legend(P) + "".join(figs), True, "a-maps"))
     # A.2 every item
     items = survey_html.items_section(P).replace("<h2 ", "<h4 ").replace("</h2>", "</h4>")
     matrix = survey_html.matrix_section(P).replace("<h2 ", "<h4 ").replace("</h2>", "</h4>")
@@ -686,6 +737,10 @@ def appendix_a(P, U, sink=None):
     pw = pathway_section(P)
     if pw:
         parts.append(pw)
+    if cl_html:
+        parts.append(fold("A.6　経路の塊：あなたの表の群ごとに、標的が集まる pathway（「地図で光らせる」で A.1 の地図が光る）", cl_html, False, "a-clusters", sink))
+        parts.append(PC.HL_CSS + f'<script type="application/json" id="pwdata">{json.dumps(cl_data, ensure_ascii=False)}</script>' + PC.SORT_JS + PC.HL_JS)
+    parts.append(bar_js)
     return "".join(parts)
 
 
@@ -852,7 +907,7 @@ def appendix_c(P, U):
     parts.append(fold(f"C.2　データベースと利用者の資料（{len(others)} 件）",
                       "".join(source_entry(P, s, stats, claims_of, U) for s in others), False, "c-others"))
     parts.append(fold("C.3　関係の図", relation_figure(P, papers, edges), True, "c-graph"))
-    parts.append(fold("C.4　化合物ごとに、どの論文が扱ったか", compound_table(P, papers), False, "c-compounds"))
+    parts.append(fold(f"C.4　{lit.subject_label(P)}ごとに、どの論文が扱ったか", compound_table(P, papers), False, "c-compounds"))
     parts.append(fold("C.5　利用条件の一覧", license_table(P), False, "c-licences"))
     return "".join(parts)
 
@@ -922,13 +977,14 @@ def license_table(P):
 def build(P, out, only=None):
     import atlas_html
     out.mkdir(parents=True, exist_ok=True)
+    SHOWN[:] = tabs_of(P)
     title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
     U = usage(P)
     pages = []
 
     def write(name, heading, inner):
         f = out / name
-        f.write_text(atlas_html.page(heading, inner, title), encoding="utf-8")
+        f.write_text(atlas_html.page(heading, inner, title, reader=True), encoding="utf-8")
         pages.append(f)
 
     for pid, pt in P.points.items():
@@ -942,6 +998,8 @@ def build(P, out, only=None):
     if not only:
         pages += extract.build(P, out)
     write("reading.html", "通読", reading_index(P))
+    if "map" not in SHOWN:                             # no overview: the reader opens on the list of readings
+        write(FILES["map"], "通読", reading_index(P))
     sink = {}
     ap_a = appendix_a(P, U, sink)
     write(FILES["a"], "付録 A 全体マップ", appendix_page(P, "a", ap_a, U, sink, out))

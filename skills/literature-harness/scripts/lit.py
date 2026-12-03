@@ -218,12 +218,16 @@ class Project:
                 self.highlights[hf.stem] = load_yaml(hf, {}) or {}
             except yaml.YAMLError as e:
                 self.errors.append(("ERR", "PARSE", hf.name, str(e)))
-        self.diagrams = {}
+        self.diagrams, self.source_diagrams = {}, {}
         for df in sorted(self.root.glob("pool/diagrams/*.yaml")):
             try:
-                self.diagrams[df.stem] = load_yaml(df, {}) or {}
+                dg_ = load_yaml(df, {}) or {}
             except yaml.YAMLError as e:
                 self.errors.append(("ERR", "PARSE", df.name, str(e)))
+                continue
+            (self.source_diagrams if dg_.get("source_only") else self.diagrams)[df.stem] = dg_    # a source of region maps: not shown
+        # the overview first, then the maps of its regions, then the rest (topic maps), each in the order of the files
+        self.diagrams = dict(sorted(self.diagrams.items(), key=lambda kv: 0 if kv[1].get("overview") else 1 if kv[1].get("region_of") else 2))
         self._ext = {}
         self.routes = {}
         for rf in sorted(self.root.glob("route/*/route.yaml")):
@@ -683,6 +687,12 @@ def condition_diff(P, ids):
         for k, v in (P.records[i].get("conditions") or {}).items():
             fields.setdefault(k, set()).add(json.dumps(v, sort_keys=True, ensure_ascii=False))
     return {k: sorted(v) for k, v in fields.items() if len(v) > 1}
+
+
+def subject_label(P):
+    """The project's own word for its items (`schema.role_labels` of the subject), for pages to speak in."""
+    sub = P.schema["subject"]
+    return str((P.schema.get("role_labels") or {}).get(sub) or sub)
 
 
 def classify(P, claim):
@@ -1200,6 +1210,41 @@ def check_diagrams(P, E):
                 if sid not in P.searches:
                     E.append(("ERR", "DIAGRAM", tag, f"search {sid} not found"))
         check_story(P, did, dg, E)
+    check_overview(P, E)
+
+
+def check_overview(P, E):
+    """A built overview (`overview: true`) shows every class of the list and every box of the maps it is made of."""
+    if not any((dg or {}).get("overview") for dg in P.diagrams.values()):
+        return
+    import diagram_audit
+    import overview_map
+    ov = overview_map.overview_id(P)
+    try:
+        miss = diagram_audit.overview_missing(P)
+    except Exception:                                   # no gene layer: nothing to compare
+        miss = []
+    if miss:
+        E.append(("WARN", "OVERVIEW-MISSING", ov, f"{len(miss)} classes of the list have no box on the overview "
+                  f"({', '.join(miss[:8])}); rebuild it with lit.py diagram-build"))
+    ovd = P.diagrams.get(ov) or {}
+    rmaps = [r.get("map") for r in ovd.get("regions") or [] if r.get("map") and (P.diagrams.get(r["map"]) or {}).get("region_of") == ov]
+    if rmaps:                                           # the maps of its regions: one for each region, every gene of the overview on one
+        gone = [r.get("label") for r in ovd["regions"] if r.get("map") not in P.diagrams]
+        on = {g.upper() for m in rmaps for n in (P.diagrams[m].get("nodes") or {}).values() for g in keys_of(n)}
+        lost = sorted({g.upper() for n in (ovd.get("nodes") or {}).values() for g in keys_of(n)} - on)
+        if gone or lost:
+            E.append(("WARN", "REGION-STALE", ov, f"regions without their map: {', '.join(map(str, gone)) or 'none'}; genes of the "
+                      f"overview on no region map: {', '.join(lost[:8]) or 'none'}; rebuild with lit.py diagram-build"))
+    for x in ovd.get("placement_off") or []:            # a kind in a region the source does not put its targets in
+        lab = ((ovd.get("nodes") or {}).get(x.get("box")) or {}).get("label") or x.get("box")
+        E.append(("WARN", "KIND-PLACE", ov, f"{lab} is in region {x.get('region')}, but Reactome puts most of its targets under "
+                  f"{x.get('top')}: move it (`theme` of its family) or keep it and give the reason (`placed:` of its family)"))
+    _nm, missing = overview_map.node_maps(P)
+    for did, boxes in missing.items():
+        if boxes:
+            E.append(("WARN", "OVERVIEW-STALE", ov, f"{len(boxes)} boxes of {did} are not on the overview ({', '.join(boxes[:6])}); "
+                      "rebuild it with lit.py diagram-build"))
 
 
 def check_highlights(P, E):
@@ -2909,6 +2954,85 @@ def cmd_excerpt(P, a):
     return 0
 
 
+def cmd_pathway_sets(P, a):
+    import pathway_sets
+    if a.members:
+        import pathway_clusters
+        _html, data = pathway_clusters.sections(P, "page")
+        m = pathway_sets.members(P, list(data))
+        print(f"{len(m)} pathways, {sum(len(v) for v in m.values())} genes written to pool/pathway-members.yaml")
+        return 0
+    for src, (genes, n, rel) in pathway_sets.fetch(P, tuple(a.source or pathway_sets.SOURCES)).items():
+        print(f"{src}: {genes} genes, {n} memberships ({rel})")
+    return 0
+
+
+def cmd_diagram_build(P, a):
+    import diagram_layout
+    for did, path, nn, ne, total, lone in diagram_layout.run(P, a.only, a.src):
+        print(f"{did}: {nn} nodes, {ne} lines (of {total} possible), {lone} nodes with no relation -> {path}")
+    return 0
+
+
+def cmd_map_draft(P, a):
+    """A first overview from the list and Reactome (map_ground.draft): written beside the declaration, or into it with --apply
+    when it has no overview yet, and then built."""
+    import map_ground
+    import yaml as Y
+    d = map_ground.draft(P, regions=a.regions)
+    src = P.root / "pool/map-groups.yaml"
+    have = load_yaml(src, {}) or {}
+    head = ("# 下書き（lit.py map-draft）：区画は Reactome の最上位の経路、種類は分類を支える Reactome の経路で分けた。\n"
+            "# 名前は Reactome の英語のまま。使う前に、利用者の言葉の名前と note・desc を付ける（位置は資料、言葉は人）。\n")
+    for t in d["themes"]:
+        print(f"region {t['id']}: {t['label']}  ({sum(1 for f in d['families'] if f['theme'] == t['id'])} kinds)")
+    print(f"kinds: {len(d['families'])}, classes: {sum(len(f['members']) for f in d['families'])}")
+    if a.apply and not any((v or {}).get("kind") == "overview" for v in have.values()):
+        src.write_text((src.read_text(encoding="utf-8") if src.is_file() else "") + "\n" + head
+                       + Y.safe_dump({"dg-0-overview": d}, allow_unicode=True, sort_keys=False, width=140), encoding="utf-8")
+        print("written into", src)
+        return cmd_diagram_build(P, type("A", (), {"only": None, "src": "pool/map-groups.yaml"})())
+    out = P.root / "pool/map-groups.draft.yaml"
+    out.write_text(head + Y.safe_dump({"dg-0-overview": d}, allow_unicode=True, sort_keys=False, width=140), encoding="utf-8")
+    print("draft:", out, "(the declaration has an overview: compare and take what helps)" if have else "")
+    return 0
+
+
+def cmd_diagram_fill(P, a):
+    import diagram_fill
+    print(diagram_fill.report(P, a.diagram, a.max_new, a.min_score))
+    if a.apply:
+        add, extend, _t = diagram_fill.plan(P, a.diagram, a.max_new, a.min_score)
+        print("written:", diagram_fill.apply(P, a.diagram, add, extend))
+    return 0
+
+
+def cmd_relations_fetch(P, a):
+    import relations
+    rel, n, g = relations.fetch(P, a.genes or None, a.taxid)
+    print(f"{n} relations among {g} genes ({rel}) written to {relations.FILE}")
+    return 0
+
+
+def cmd_diagram_audit(P, a):
+    import diagram_audit
+    print(diagram_audit.report(P))
+    return 0
+
+
+def cmd_genes_fetch(P, a):
+    import genes
+    n = genes.fetch(P, a.symbols or None, a.again)
+    print(f"{n} genes fetched into pool/genes.yaml")
+    return 0
+
+
+def cmd_edge_search(P, a):
+    import edge_search
+    edge_search.run(P, a.diagram, tuple(a.edge or ()), a.all, a.again, a.dry, a.oa, a.no_context)
+    return 0
+
+
 def cmd_pages(P, a):
     """Weight of the pages written: the largest, and those over the budget (`[reader].page_budget_mb`, 3)."""
     out = P.path("out", "out")
@@ -3029,6 +3153,25 @@ def main(argv=None):
     s.add_argument("names", nargs="*"); s.add_argument("--from", dest="frm", action="append", metavar="TAG=VALUE")
     s.add_argument("--label"); s.add_argument("-n", type=int, default=12); s.add_argument("--all", action="store_true", help="new: take every item of the group, not the first n")
     s.add_argument("--order")
+    s = sub.add_parser("pathway-sets", help="pathway memberships of the project's genes from Reactome, WikiPathways, GO BP and SIGNOR")
+    s.add_argument("--source", nargs="*"); s.add_argument("--members", action="store_true", help="every gene of the pathways the clusters page shows")
+    s = sub.add_parser("diagram-build", help="maps from pool/map-groups.yaml: nodes by class, lines from the relation records, laid out (diagram_layout.py)")
+    s.add_argument("--only"); s.add_argument("--src", default="pool/map-groups.yaml")
+    s = sub.add_parser("map-draft", help="a first overview from the list and Reactome: regions by top-level pathway, kinds by the pathway that grounds each class (map_ground.py)")
+    s.add_argument("--regions", type=int, default=5); s.add_argument("--apply", action="store_true", help="write it into pool/map-groups.yaml when it has no overview, and build")
+    s = sub.add_parser("diagram-fill", help="lines of a map from the relation records (diagram_fill.py); without --apply only a plan")
+    s.add_argument("--diagram", required=True); s.add_argument("--apply", action="store_true")
+    s.add_argument("--max-new", type=int, default=40); s.add_argument("--min-score", type=float, default=0.0)
+    s = sub.add_parser("relations-fetch", help="causal relations between the project's genes from SIGNOR, as records (relations.py)")
+    s.add_argument("--genes", nargs="*"); s.add_argument("--taxid", default="9606")
+    s = sub.add_parser("diagram-audit", help="what the maps cover of the list's classes, and how well their lines are founded")
+    s = sub.add_parser("genes-fetch", help="NCBI Gene records for the genes the project names (the gene layer; see genes.py)")
+    s.add_argument("symbols", nargs="*"); s.add_argument("--again", action="store_true")
+    s = sub.add_parser("edge-search", help="one PubMed search for each edge of a diagram, written into the search ledger")
+    s.add_argument("--diagram", required=True); s.add_argument("--edge", action="append")
+    s.add_argument("--all", action="store_true", help="also edges a statement already stands on")
+    s.add_argument("--again", action="store_true"); s.add_argument("--dry", action="store_true")
+    s.add_argument("--oa", action="store_true", help="search PMC's open-access subset"); s.add_argument("--no-context", action="store_true")
     s = sub.add_parser("pages", help="the weight of the pages written, and those over the budget")
     s.add_argument("--budget", type=float); s.add_argument("--top", type=int, default=15)
     s = sub.add_parser("extract"); s.add_argument("--where", action="append", metavar="FACET=VALUE")
@@ -3053,7 +3196,7 @@ def main(argv=None):
             "compare": cmd_compare, "bib": cmd_bib, "items-import": cmd_items_import, "serve": cmd_serve,
             "groups-import": cmd_groups_import, "highlights-from-records": cmd_highlights_from_records,
             "descriptions-import": cmd_descriptions_import, "items-repair": cmd_items_repair,
-            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "extract": cmd_extract, "tags-import": cmd_tags_import, "pages": cmd_pages, "excerpt": cmd_excerpt,
+            "read": cmd_read, "read-point": cmd_read_point, "terms": cmd_terms, "wording": cmd_wording, "extract": cmd_extract, "tags-import": cmd_tags_import, "pages": cmd_pages, "excerpt": cmd_excerpt, "edge-search": cmd_edge_search, "genes-fetch": cmd_genes_fetch, "diagram-audit": cmd_diagram_audit, "relations-fetch": cmd_relations_fetch, "diagram-fill": cmd_diagram_fill, "diagram-build": cmd_diagram_build, "map-draft": cmd_map_draft, "pathway-sets": cmd_pathway_sets,
             "new-section": cmd_new_section, "leak-check": cmd_leak_check, "impact": cmd_impact,
             "closure": cmd_closure, "pathways": cmd_pathways}[a.cmd](P, a)
 

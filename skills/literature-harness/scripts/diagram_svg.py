@@ -23,8 +23,9 @@ def tw(s):
 def node_box(n, nid):
     label = str(n.get("label") or nid)
     lines = label.split("\n")
-    w = max(70, max(tw(x) for x in lines) + 24)
-    return label, w, 18 + 15 * len(lines)
+    sub = str(n.get("sub") or "")
+    w = max(70, max(tw(x) for x in lines) + 24, (tw(sub) * 0.8 + 20) if sub else 0)
+    return label, w, 18 + 15 * len(lines) + (13 if sub else 0)
 
 
 def shape_svg(shape, x, y, hw, hh, fill, stroke, dash):
@@ -87,6 +88,21 @@ def svg(P, did, dg, focus=None, dynamic=False):
            '<marker id="tb" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8" orient="auto">'
            '<path d="M5,0 L5,10" stroke="context-stroke" stroke-width="2.4"/></marker></defs>']
 
+    import tags as T
+    tfacet = T.mark_facet(P)
+    import overview_map as OV
+    ov_maps, ov_col = ({}, {})
+    if did == OV.overview_id(P):
+        ov_maps, ov_col = OV.node_maps(P)[0], OV.colours(P)
+
+    def tagged(el):
+        """(value, glyph, colour) of the drug a mark stands for in the tag the marks show, or None."""
+        if not tfacet or not el.get("item"):
+            return None
+        v = T.value_of(P, tfacet, el.get("item"))
+        lk = T.look(P, tfacet, v)
+        return (v, lk[0], lk[1]) if lk else (v, "", "") if v not in (None, T.UNTAGGED) else None
+
     def style(el):
         st = lit.element_state(P, el)
         if st == "supported":
@@ -103,6 +119,65 @@ def svg(P, did, dg, focus=None, dynamic=False):
         out.append(f'<rect x="0" y="{y0:.1f}" width="{W}" height="{y1 - y0:.1f}" fill="{e(lane.get("fill", "#f6f8fa"))}" '
                    f'stroke="{e(lane.get("stroke", "none"))}"/>'
                    f'<text x="8" y="{y0 + 16:.1f}" fill="#5b6673" style="font-weight:600">{e(lane.get("label"))}</text>')
+
+    regs = {r["id"]: r for r in dg.get("regions") or [] if isinstance(r, dict) and r.get("xy") and r.get("size")}
+    for r in regs.values():                           # an overview: a region for each theme, the detail maps named under its title
+        x0, y0 = map(float, r["xy"]); w, h = map(float, r["size"])
+        grow(x0, y0, x0 + w, y0 + h)
+        ms = list(r.get("maps") or ([r["map"]] if r.get("map") else []))
+        c = r.get("colour") or ov_col.get(r.get("map"), "#8a96a3")
+        jumps, jx = [], x0 + 12
+        nl = list(r.get("note_lines") or [])
+        notes = "".join(f'<text class="rgnote" x="{x0 + 12:.1f}" y="{y0 + 38 + 15 * i:.1f}" style="font-size:11.5px" fill="#36404a">{e(t)}</text>'
+                        for i, t in enumerate(nl))
+        by = y0 + 30 + 15 * len(nl)
+        for m in (r["jump"] if "jump" in r else ms):   # the buttons: the maps that open from here (`jump`), else all its maps
+            tdg = P.diagrams.get(m) or {}
+            t = str(tdg.get("title") or m)
+            t = (t.split("：", 1)[1] if t.startswith("区画の図：") else t).split("（")[0].split("：")[0][:16]
+            t = "▸ 区画の図を開く" if tdg.get("region_of") else f"話題の図 ▸ {t}" if dg.get("region_of") else f"▸ {t}"
+            jumps.append(f'<g class="ovjump" data-map="{e(m)}" tabindex="0" role="link"><rect x="{jx - 3:.1f}" y="{by:.1f}" width="{tw(t) * 0.84 + 16:.1f}" '
+                         f'height="16" rx="8" fill="#fff" stroke="{ov_col.get(m, c)}"/><text x="{jx + 4:.1f}" y="{by + 12:.1f}" style="font-size:10.5px" '
+                         f'fill="#36404a">{e(t)}</text></g>')
+            jx += tw(t) * 0.84 + 22
+        out.append(f'<g class="ovreg" data-rid="{e(r.get("id"))}" data-maps="{e(" ".join(ms))}"><rect class="rg" x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h:.1f}" rx="10" '
+                   f'fill="{c}" fill-opacity=".05" stroke="{c}" stroke-width="2"/><text x="{x0 + 12:.1f}" y="{y0 + 21:.1f}" fill="{c}" '
+                   f'style="font-weight:700;font-size:15px">{e(r.get("label"))}@@RGS:{e(r.get("id"))}@@<tspan class="rgsel" style="font-size:11.5px"></tspan></text>'
+                   f'{notes}{"".join(jumps)}</g>')
+    links_svg = []
+    for lk in dg.get("links") or []:                  # lines between two regions: how many relations cross them (the width)
+        a, b = regs.get(lk.get("from")), regs.get(lk.get("to"))
+        if not a or not b:
+            continue
+        n = int(lk.get("relations") or 0) + int(lk.get("map_lines") or 0)
+        ax, ay = a["xy"][0] + a["size"][0] / 2, a["xy"][1] + a["size"][1] / 2
+        bx, by = b["xy"][0] + b["size"][0] / 2, b["xy"][1] + b["size"][1] / 2
+        x1, y1 = clip(ax, ay, bx, by, a["size"][0] / 2, a["size"][1] / 2)
+        x2, y2 = clip(bx, by, ax, ay, b["size"][0] / 2, b["size"][1] / 2)
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+        dx, dy = x2 - x1, y2 - y1
+        L = max(1.0, (dx * dx + dy * dy) ** 0.5)
+        bend = min(120.0, 0.18 * L)
+        cx, cy = mx - dy / L * bend, my + dx / L * bend
+        qx, qy = 0.25 * x1 + 0.5 * cx + 0.25 * x2, 0.25 * y1 + 0.5 * cy + 0.25 * y2
+        wdt = min(9.0, 1.2 + 1.6 * n ** 0.5)
+        tip = (f'{a.get("label")} — {b.get("label")}：関係のデータベース {lk.get("relations", 0)}、地図の線 {lk.get("map_lines", 0)}'
+               + ("。例：" + "、".join(lk.get("pairs") or []) if lk.get("pairs") else ""))
+        links_svg.append(f'<g class="ovlink" data-maps="{e(a.get("map"))} {e(b.get("map"))}"><title>{e(tip)}</title>'
+                         f'<path d="M{x1:.1f},{y1:.1f} Q{cx:.1f},{cy:.1f} {x2:.1f},{y2:.1f}" fill="none" stroke="#5b6673" stroke-opacity=".45" '
+                         f'stroke-width="{wdt:.1f}" stroke-linecap="round"/>'
+                         f'<rect x="{qx - 4 - 3.6 * len(str(n)):.1f}" y="{qy - 9:.1f}" width="{8 + 7.2 * len(str(n)):.1f}" height="17" rx="8" fill="#fff" stroke="#8a96a3"/>'
+                         f'<text x="{qx:.1f}" y="{qy + 4:.1f}" text-anchor="middle" style="font-size:11px" fill="#36404a">{n}</text></g>')
+    for ol in dg.get("outcome_links") or []:          # an outcome: the regions whose map lines end in it (shown when a map is lit)
+        o = geo.get(ol.get("id"))
+        for rid, n in (ol.get("from") or {}).items():
+            r = regs.get(rid)
+            if not o or not r:
+                continue
+            rx, ry = r["xy"][0] + r["size"][0] / 2, r["xy"][1] + r["size"][1]
+            links_svg.append(f'<g class="ovout" data-maps="{e(r.get("map"))}"><title>{e(r.get("label"))} → {e(ol.get("label"))}：地図の線 {n}</title>'
+                             f'<path d="M{rx:.1f},{ry:.1f} L{o[0]:.1f},{o[1] - o[3] - 4:.1f}" fill="none" stroke="#b07d1a" stroke-dasharray="4 3" '
+                             f'stroke-width="{min(6.0, 1 + n ** 0.5):.1f}" marker-end="url(#ah)"/></g>')
 
     for el in dg.get("edges") or []:
         a, b = geo.get(el.get("from")), geo.get(el.get("to"))
@@ -140,13 +215,26 @@ def svg(P, did, dg, focus=None, dynamic=False):
                  else f'<g class="node {cls}" data-el="{e(nid)}" data-dg="{e(did)}"{keys_attr}>')
         fill = n.get("fill") or fill
         lines = str(label).split("\n")
+        sub = str(n.get("sub") or "")
+        lift = 6.5 if sub else 0                     # a short note on a small line under the label (`sub`)
         bold = ' style="font-weight:600"' if len(lines) > 1 else ""
-        txt = "".join(f'<text x="{x:.1f}" y="{y + 4.5 + 15 * (i - (len(lines) - 1) / 2):.1f}" text-anchor="middle"'
+        txt = "".join(f'<text x="{x:.1f}" y="{y + 4.5 - lift + 15 * (i - (len(lines) - 1) / 2):.1f}" text-anchor="middle"'
                       f'{bold if i == 0 else ""}>{e(s)}</text>' for i, s in enumerate(lines))
+        if sub:
+            txt += (f'<text class="sub" x="{x:.1f}" y="{y + 4.5 - lift + 15 * ((len(lines) - 1) / 2) + 13:.1f}" text-anchor="middle" '
+                    f'style="font-size:10.5px;fill:#5b6673">{e(sub)}</text>')
         badge = (f'<circle cx="{x + hw - 2:.1f}" cy="{y - hh + 2:.1f}" r="8" fill="#f2d9a6" stroke="#b07d1a"/>'
                  f'<text x="{x + hw - 2:.1f}" y="{y - hh + 6:.1f}" text-anchor="middle" style="font-size:10px">P</text>'
                  if n.get("phospho") else "")
-        out.append(f'{open_}{shape_svg(n.get("shape", "box"), x, y, hw, hh, fill, "#7d8a97", dash)}{txt}{badge}</g>')
+        omaps = ov_maps.get(nid, [])
+        if omaps:                                    # on the overview: the other maps this box belongs to, a small square each
+            open_ = open_.replace(f' data-el="{e(nid)}"', f' data-el="{e(nid)}" data-maps="{e(" ".join(omaps))}"', 1)
+        squares = "".join(f'<rect class="ovm" x="{x - hw + 3 + 9 * i:.1f}" y="{y - hh + 3:.1f}" width="7" height="7" rx="1.5" fill="{ov_col.get(m, "#999")}"/>'
+                          for i, m in enumerate([m for m in omaps if m not in ((regs.get(n.get("region")) or {}).get("maps") or [n.get("region")])]))
+        more = squares + (f'<text x="{x + hw - 4:.1f}" y="{y + hh - 2:.1f}" text-anchor="end" style="font-size:11px;fill:#1f5f8b" class="dtl">▸詳</text>'
+                if n.get("detail") else "")
+        out.append(f'{open_}{shape_svg(n.get("shape", "box"), x, y, hw, hh, fill, "#7d8a97", dash)}{txt}{badge}{more}</g>')
+    out.extend(links_svg)
     # interventions, stacked on a side of their node
     focus_at = set()
 
@@ -211,15 +299,21 @@ def svg(P, did, dg, focus=None, dynamic=False):
                     else:
                         col, dash = "#b07d1a", ' stroke-dasharray="1 3"'
                 border = ' stroke="#d97706" stroke-width="2.5"' if ml else f' stroke="{col}"'
+                tg = tagged(el)
+                if tg and tg[2]:                                    # the drug's value in the user's table: colour and glyph of the mark
+                    border = f' stroke="{tg[2]}" stroke-width="3" style="stroke:{tg[2]};stroke-width:3"'
                 sx, sy = clip(cx, cy, x, y, w / 2, 11)
                 fcls = "" if focus is None else (" in" if el.get("item") in focus else " out")
-                if fcls == " in":
+                is_in = fcls == " in"
+                fcls += f" tg-{tg[0]}" if tg else ""
+                if is_in:
                     focus_at.add(at)
                 res.append(f'<g class="el mk{fcls}" tabindex="0" data-el="{e(el["id"])}" data-dg="{e(did)}" data-item="{e(el.get("item"))}" '
                            f'data-src="{e(" ".join(srcs))}" data-main="{1 if el.get("main", True) else 0}">'
                            f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{col}" stroke-width="2"{dash} marker-end="url(#tb)"/>'
                            f'<rect x="{cx - w / 2:.1f}" y="{cy - 11:.1f}" width="{w:.1f}" height="22" rx="11" fill="{fill}"{border}{dash}/>'
-                           f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle" fill="{col}">⊣ {e(name)}</text></g>')
+                           f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle" fill="{col}">'
+                           + (f'<tspan style="fill:{tg[2]};font-weight:700">{tg[1]}</tspan> ' if tg and tg[1] else "") + f'⊣ {e(name)}</text></g>')
         res[0] = res[0][:-1] + f' data-at="{e(" ".join(dict.fromkeys(used)))}">'
         res.append("</g>")
         return res
@@ -242,19 +336,27 @@ def svg(P, did, dg, focus=None, dynamic=False):
                 nm = el.get("label") or it.get("name") or el.get("item")
                 nm = nm if len(nm) <= 18 else nm[:17] + "…"
                 w = 7 * len(nm) + 26
-                res.append(f'<g class="el mk" tabindex="0" data-el="{e(el["id"])}" data-dg="{e(did)}" data-item="{e(el.get("item"))}" data-w="{w:.0f}">'
+                tg = tagged(el)
+                rs = f' style="stroke:{tg[2]};stroke-width:3"' if tg and tg[2] else ""
+                gl = f'<tspan style="fill:{tg[2]};font-weight:700">{tg[1]}</tspan> ' if tg and tg[1] else ""
+                w += 14 if gl else 0
+                res.append(f'<g class="el mk{(" tg-" + tg[0]) if tg else ""}" tabindex="0" data-el="{e(el["id"])}" data-dg="{e(did)}" data-item="{e(el.get("item"))}" data-w="{w:.0f}">'
                            f'<line stroke="#d97706" stroke-width="2" marker-end="url(#tb)"/>'
-                           f'<g class="bx"><rect x="{-w / 2:.1f}" y="-11" width="{w:.1f}" height="22" rx="11"/>'
-                           f'<text x="0" y="4" text-anchor="middle">⊣ {e(nm)}</text></g></g>')
+                           f'<g class="bx"><rect x="{-w / 2:.1f}" y="-11" width="{w:.1f}" height="22" rx="11"{rs}/>'
+                           f'<text x="0" y="4" text-anchor="middle">{gl}⊣ {e(nm)}</text></g></g>')
             res.append('<g class="el more" data-w="70"><g class="bx"><rect x="-35" y="-11" width="70" height="22" rx="11"/>'
                        '<text x="0" y="4" text-anchor="middle"></text></g></g></g>')
         res.append("</g>")
         return "".join(res)
 
     all_marks = all_interventions(P, dg)
-    out.extend(draw_marks(all_marks, int(dg.get("marks_max", 6)), "marks-all"))
+    counts_only = dg.get("marks") == "counts"        # an overview: no drug marks, the counts under the boxes only
+    if not counts_only:
+        out.extend(draw_marks(all_marks, int(dg.get("marks_max", 6)), "marks-all"))
     _, hs_ = P.highlight_set()
-    if dynamic:
+    if counts_only:
+        groups = []
+    elif dynamic:
         draw_marks(all_marks, 14, "scratch")        # only to make the box large enough for a stack of 14
         out.append(dyn_marks(all_marks))
         groups = []
@@ -282,12 +384,59 @@ def svg(P, did, dg, focus=None, dynamic=False):
                    f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{x + float(el.get("shift", 0)) * 0.3:.1f}" y2="{y:.1f}" stroke="{col}" stroke-dasharray="2 3"/>'
                    f'<rect x="{cx - w / 2:.1f}" y="{cy - 11:.1f}" width="{w:.1f}" height="22" rx="4" fill="#fffbea" stroke="{col}"{dash}/>'
                    f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle">{e(label)}</text></g>')
+    if tfacet:                    # under a box: how many of the drugs acting on it have each value in the user's table
+        from collections import Counter as _C
+        cnt = {}
+        for el in all_marks:
+            tg = tagged(el)
+            if tg and tg[1] and el.get("at") in geo:
+                cnt.setdefault(el["at"], _C())[tg] += 1
+        order = {"down": 0, "up": 1, "none": 2}
+        for at, c in cnt.items():
+            x, y, hw, hh, _ = geo[at]
+            spans = "".join(f'<tspan style="fill:{col};font-weight:700">{gl}{n}</tspan> '
+                            for (v, gl, col), n in sorted(c.items(), key=lambda kv: (order.get((T.facets(P).get(tfacet) or {}).get("expect", {}).get(kv[0][0]), 9), kv[0][0])))
+            out.append(f'<text class="tgs" x="{x - hw:.1f}" y="{y + hh + 12:.1f}" style="font-size:10px">{spans}</text>')
+            grow(x - hw, y + hh, x + hw, y + hh + 16)
+    # what the page needs to colour the boxes by a value of the tag (overview_map.PAINT_JS): the drugs acting on each box, the
+    # box's region; in a region's title the drugs acting on its boxes by value
+    node_items, reg_tags = {}, {}
+    for el in all_marks:
+        if el.get("at") in nodes and el.get("item"):
+            node_items.setdefault(el["at"], set()).add(el["item"])
+            rg = (nodes[el["at"]] or {}).get("region")
+            tg = tagged(el)
+            if rg and tg and tg[1]:
+                reg_tags.setdefault(rg, {}).setdefault(tg, set()).add(el["item"])
     out.append("</svg>")
     m = 14
     vb = (box[0] - m, box[1] - m, box[2] - box[0] + 2 * m, box[3] - box[1] + 2 * m)
-    out[0] = (f'<svg class="dg" viewBox="{vb[0]:.0f} {vb[1]:.0f} {vb[2]:.0f} {vb[3]:.0f}" role="img" '
+    out[0] = (f'<svg class="dg" data-dgid="{e(did)}" viewBox="{vb[0]:.0f} {vb[1]:.0f} {vb[2]:.0f} {vb[3]:.0f}" role="img" '
               f'aria-label="{e(dg.get("title"))}">')
     body = "".join(out)
+    for rg in regs:
+        c = reg_tags.get(rg) or {}
+        exp = (T.facets(P).get(tfacet) or {}).get("expect", {}) if tfacet else {}
+        rank = {"down": 0, "up": 1, "none": 2}
+        spans = "".join(f'<tspan style="fill:{col}">{gl}{len(its)}</tspan> ' for (v, gl, col), its in
+                        sorted(c.items(), key=lambda kv: (rank.get(exp.get(kv[0][0]), 9), kv[0][0])))
+        body = body.replace(f"@@RGS:{e(rg)}@@", f'<tspan class="rgs" dx="10" style="font-size:11.5px;font-weight:400;fill:#5b6673">薬 {spans}</tspan>' if spans else "")
+    for nid in [n for n in nodes if n in node_items or (nodes[n] or {}).get("region")]:     # a box with no drug still belongs to its frame
+        its, reg = node_items.get(nid) or set(), (nodes.get(nid) or {}).get("region")
+        body = re.sub(r'(<g class="(?:el )?node[^"]*"[^>]*? data-el="' + re.escape(e(nid)) + '"[^>]*? data-dg="' + re.escape(e(did)) + '")',
+                      lambda m_: m_.group(1) + (f' data-items="{e(" ".join(sorted(its)))}"' if its else "")
+                      + (f' data-reg="{e(reg)}"' if reg else ""), body, count=1)
     for at in focus_at:
         body = re.sub(r'(<g class="(?:el )?node[^"]*)(" [^>]*data-el="' + re.escape(e(at)) + '")', r"\1 in\2", body)
     return body
+
+
+# Places the hidden marks of a map made with `dynamic=True`: those of the items in `set` ({id: 1}), a stack to a side of
+# its node, moved on where they would cover a node or another stack's mark. Used by the 作業台 and by 付録 A.
+PLACE_JS = ("<script>(function(){" + 'function clip(ax,ay,bx,by,hw,hh){var dx=bx-ax,dy=by-ay;if(!dx&&!dy)return [ax,ay];var t=Math.min(dx?hw/Math.abs(dx):1e9,dy?hh/Math.abs(dy):1e9);return [ax+dx*t,ay+dy*t];}\n' + 'function nodeBoxes(svg){if(svg._nb)return svg._nb;var NB=[];[].forEach.call(svg.querySelectorAll(\'.node\'),function(n){var r=n.querySelector(\'.shape\');if(!r)return;var b=r.getBBox();NB.push([b.x+b.width/2,b.y+b.height/2,b.width,b.height]);});if(NB.some(function(b){return b[2]>0;}))svg._nb=NB;return NB;}\nfunction hit(a,b){return Math.abs(a[0]-b[0])<(a[2]+b[2])/2+4&&Math.abs(a[1]-b[1])<(a[3]+b[3])/2+3;}\nwindow.dgPlace=function(svg,set){if(!svg)return;var dyn=svg.querySelector(\'.marks-dyn\');if(!dyn)return;var per=+dyn.dataset.per||3;\n [].forEach.call(svg.querySelectorAll(\'.node.in\'),function(n){n.classList.remove(\'in\');});\n var placed=nodeBoxes(svg).slice(),OUT={top:[0,-1],bottom:[0,1],left:[-1,0],right:[1,0]};\n [].forEach.call(dyn.querySelectorAll(\'.stk\'),function(s){\n  var ms=[].slice.call(s.querySelectorAll(\'.mk\')),more=s.querySelector(\'.more\');\n  ms.forEach(function(m){m.classList.remove(\'on\');});more.classList.remove(\'on\');\n  var on=ms.filter(function(m){return set[m.dataset.item];});if(!on.length)return;\n  var els=on.slice(0,14),hid=on.length-els.length;\n  if(hid>0){more.querySelector(\'text\').textContent=\'他 \'+hid+\' 件\';els.push(more);}\n  var x=+s.dataset.x,y=+s.dataset.y,hw=+s.dataset.hw,hh=+s.dataset.hh,side=s.dataset.side,o=OUT[side]||OUT.top;\n  var step=Math.max.apply(null,els.map(function(m){return +m.dataset.w;}))+10, rowsN=Math.floor((els.length-1)/per);\n  els.forEach(function(m,i){var row=Math.floor(i/per),col=i%per,nr=Math.min(per,els.length-row*per),cx,cy,w=+m.dataset.w;\n   if(side===\'top\'){cx=x+(col-(nr-1)/2)*step;cy=y-hh-30-26*row;}\n   else if(side===\'bottom\'){cx=x+(col-(nr-1)/2)*step;cy=y+hh+30+26*row;}\n   else if(side===\'left\'){cx=x-hw-80-step*col;cy=y+(row-rowsN/2)*26;}\n   else{cx=x+hw+80+step*col;cy=y+(row-rowsN/2)*26;}\n   var k=0,bx=cx,by=cy,vert=(side===\'left\'||side===\'right\');\n   while(k<16&&placed.some(function(q){return hit([cx,cy,w,22],q);})){k++;\n    if(vert){cy=by+((k%2)?1:-1)*26*Math.ceil(k/2);}else{cx=bx+o[0]*26*k;cy=by+o[1]*26*k;}}\n   placed.push([cx,cy,w,22]);\n   m.querySelector(\'.bx\').setAttribute(\'transform\',\'translate(\'+cx.toFixed(1)+\' \'+cy.toFixed(1)+\')\');\n   var ln=m.querySelector(\'line\');if(ln){var a=clip(cx,cy,x,y,w/2,11),b=clip(x,y,cx,cy,hw+6,hh+6);\n    ln.setAttribute(\'x1\',a[0].toFixed(1));ln.setAttribute(\'y1\',a[1].toFixed(1));ln.setAttribute(\'x2\',b[0].toFixed(1));ln.setAttribute(\'y2\',b[1].toFixed(1));}\n   m.classList.add(\'on\');});\n  var node=svg.querySelector(\'.node[data-el="\'+s.dataset.at+\'"]\');if(node)node.classList.add(\'in\');});};\n' + "})();</script>")
+DYN_CSS = (
+    "svg.dg .marks-dyn .mk,svg.dg .marks-dyn .more{display:none}svg.dg .marks-dyn .on{display:inline}"
+    "svg.dg .marks-dyn .mk rect{fill:#fff1d6;stroke:#d97706;stroke-width:3}svg.dg .marks-dyn .mk text{font-weight:700;fill:#1d1d1f}"
+    "svg.dg .marks-dyn .more rect{fill:#f3f5f7;stroke:#8a96a3}svg.dg .marks-dyn .more text{fill:#5b6673}"
+    "svg.dg{overflow:visible}.apksel svg.dg .marks-all{opacity:.14}.apksel svg.dg .node{opacity:.5}.apksel svg.dg .node.in{opacity:1}"
+    "svg.dg .node.in .shape{stroke:#d97706;stroke-width:2.5}")

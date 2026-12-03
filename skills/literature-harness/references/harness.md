@@ -687,6 +687,199 @@ page when it is large: `[reader].chunk` (40) items to a page, `-p1`, `-p2`, …;
 (`diagram_svg.svg(..., focus=items)`): the marks of those items lit and listed in full, every other item's mark
 faded, the nodes they sit on outlined. The map with most of the items' marks is taken; none, nothing is drawn.
 
+### What a line rests on: relation records, filled and built maps
+
+Four footings, kept apart (a line of a map shows which): **given** — a drug on its target is the user's own table, drawn always;
+**curated literature** — a target onward is a record of kind `relation` (`relations.py`, adapter `adapters/signor.py`: one record per
+relation of SIGNOR — causal, signed, with mechanism, residue, species, the papers' PubMed IDs in `origin.ref`, the data licence
+read on the site and kept on the source card); **the survey's statements** — what a drug does to the subject; and **nothing found** —
+no line. `lit.py relations-fetch [--taxid]` reads the newest release (one cached file) and keeps the relations among the genes the
+project names (nodes, classes of the list, markers, declared boxes) and from them to phenotypes. A relation record is what the
+database holds; it is not that this survey checked the papers.
+
+- `lit.py diagram-fill --diagram ID [--apply] [--max-new N] [--min-score X]` (`diagram_fill.py`): for every two nodes whose genes (or
+  a node's `phenotypes`, the relation source's names) a relation joins, the line's type is the relations' (phosphorylates, activates,
+  inhibits, binds; dephosphorylation, ubiquitination and cleavage are `other` with a label), its `basis` the strongest records. An existing
+  line gains the records and keeps its own type and basis. Without `--apply` only a plan is printed.
+- `lit.py diagram-build [--only ID]` (`diagram_layout.py`): maps from `pool/map-groups.yaml` — `classes` (a box for each class of the list,
+  its genes from the gene layer), `nodes`, `outcomes`, `max_lines`. A box takes a short note under its label (`sub`) from `pool/class-notes.yaml` (`{class or box name: one line}`, written by a person or
+  drafted and marked to be checked); a box with no note takes the official name of its gene from the gene layer (`[maps].notes_fallback`,
+  `ncbi` by default; `none` to leave it bare). The lines are those of `diagram-fill`; the layout is layered by the
+  direction of the lines (a line that would close a cycle is ignored); a box that no relation joins to another is set in a row at
+  the foot and is not joined by a guess. The generated map says so in its intro. A node's `detail` names the finer map it opens.
+- **The user's own results on the marks** (`tags.mark_facet`, `tags.look`): the mark of a drug takes the value the drug has in the
+  tag the marks show (`[maps].mark_tag`, else the first tag): a glyph and the colour its expected direction gives (▼ red for down,
+  ▲ blue for up, ＝ grey for none; `look: {value: {glyph, color}}` in `tags.yaml` overrides), a class `tg-<value>` and, under every box,
+  the count of the drugs acting on it by value. A drug the table does not name is drawn plainly. The diagrams page has a button
+  for each value that fades the other marks, and the box's panel names each drug's value. These are the user's measured results:
+  given like the drug's target, not argued, and not a statement of a paper.
+- `lit.py diagram-audit` (`diagram_audit.py`): per map the boxes and lines by footing (statement / same pathway / nothing yet) and the
+  boxes alone; and the classes of the list that no map shows, most items first. `diagrams.html` opens with the same table.
+
+### Where each map sits on the overview
+
+The first map (or `[maps].overview`) is the overview; each other map is a part of it in detail (`overview_map.py`). Each other map has
+a colour; a box of the overview holding a gene of that map carries a small square of the colour and knows its maps (`data-maps`). Above
+the overview a legend names the colours, counts the boxes of each map the overview lacks, and lights a map's part (others fade); every
+other map's heading has 「全体図での場所を見る」, which opens the overview and lights the same. Appendix A and the diagrams page alike.
+
+A map declared with `kind: overview` in `pool/map-groups.yaml` is built by `diagram-build` after the other maps
+(`overview_map.build`) and is the overview (`overview: true`, before `[maps].overview` and the first map). It is the whole idea at
+a glance: few regions, boxes that each mean a kind of target, the main lines with their type; the drugs and the fine lines are on
+the detail maps.
+
+```yaml
+dg-0-overview:
+  kind: overview
+  title: ...
+  themes:                              # 4–5 regions by what the targets do (each map in `parts` its own region when absent)
+  - {id: signal, label: ..., note: ..., maps: [map id, ...], take: [map/node, ...]}     # a theme takes the boxes of its maps (the first theme
+  families:                            #   that has a box wins; `take` moves single boxes)
+  - {label: name of the kind, note: what it does, desc: a sentence or two on the kind, theme: signal, members: [map/node or box label, ...]}
+  outcomes: [{id, label, match: [word, ...]}]   # takes the map outcomes whose label, names or phenotypes hold a word
+  max_lines: 60                        # the lines kept
+  family_max_genes: 12                 # a set inside a wider one joins it, unless the wider one has more genes than this
+  width: 1700
+  region_maps: true                    # with themes, default on: a map for each region (below)
+  region_max_lines: 70                 # the lines of a region map
+  region_width: 1800                   # and its width; frame_columns: 3 boxes a row in a frame
+```
+
+- a region for each theme; under its title a button opens the region's map (below), and every box links to it (`detail`);
+- under a region's title its `note` (wrapped to the region's width), on the title line the drugs acting on its boxes by the value
+  of the user's tag (▼4 ▲2 ＝2, each drug once); the same under the name of a frame of a region map, its note being the kind's
+  `desc` (else its `note`). A text of what a kind is, not of what the papers found; drafted ones are marked so in the declaration;
+- a value of the tag chosen (the value buttons of the diagrams page, or the picker of appendix A — a tag value or any ticked
+  drugs) colours the boxes on every map: a box gets the value's colour, the stronger the larger the share of the drugs acting on
+  it that the selection holds; a box with none fades; each region's title says how many of its boxes have one (`3 / 5`), and a
+  line above the overview says what is coloured (`overview_map.PAINT_JS`; the boxes carry `data-items` and `data-reg`);
+- the region maps (`<overview id>-<n>-<theme id>`, or a theme's `map_id`; `region_of: <overview>`): the second level matches the
+  first, one map a region. A box of the overview opens into its targets (one box for each set of genes the maps hold, its name
+  and short note from the maps or the official gene name), in a frame named by the kind and placed in the order of the region on
+  the overview; the lines target to target as on the overview (map lines first, then relation records, at most
+  `region_max_lines`), the outcomes the map lines end in at the foot; the drugs marked (two on a box, the rest in 「他 n 件」 and
+  the panel). The maps of a theme are then of two kinds. One built from this declaration (`classes`, `nodes`) is absorbed into
+  the region map and written with `source_only: true`: kept as a source of the overview, not loaded into the pages. One written
+  by a person (a topic: a pathway read from papers) stays as a third level; a frame holding one of its targets has a button that
+  opens it. The pages list the overview first, then the region maps, then the topic maps. A region map that is gone after a
+  rebuild of fewer regions is removed;
+- a box for each kind: a declared family is one box labelled by its name, its members on the small line under it and in the
+  panel, its note in the description; other boxes with the same genes are one, and a set inside another of the same theme joins
+  it. Classes of the list no map shows go in a region of their own, so every target of the list is in some box;
+- lines box to box with their type, drawn as on every map (a statement solid, a pathway dashed, records dashed, unverified grey):
+  the lines of the maps first (a statement, then a pathway, then records), then the relation records between boxes (one line a
+  pair; inside a region at most `max_lines/5`), at most `max_lines`; a line ending in a map outcome goes to the overview outcome
+  whose words it matches;
+- inside a region the boxes are in the order of the depth of the statement and pathway lines (a source of many lines first), in rows;
+- `marks: counts`: no drug marks and no data for them; under a box the counts of the drugs acting on it by the user's tag (▼▲＝).
+- `check` warns `OVERVIEW-MISSING` (a class of the list with no box on it), `OVERVIEW-STALE` (a box of a part not on it: a part
+  changed after the overview was built; run `diagram-build` again) and `REGION-STALE` (a region without its map, or a gene of the
+  overview on no region map). `diagram-audit` prints the first. A statement is never placed
+  on the overview (it goes on a detail map).
+
+### Where a kind and a region sit: Reactome, and the draft of an overview
+
+The position of a box rests on an open source; its lines may stay coarse (`map_ground.py`). From the Reactome memberships of the
+genes (`pathway-sets` records) and the hierarchy (ReactomePathwaysRelation.txt, ReactomePathways.txt and the gene counts of
+NCBI2Reactome_All_Levels.txt, CC0; fetched by `pathway-sets --source reactome` or `map-draft` into `<cache>/reactome-tree.json`;
+a build never fetches):
+
+- a kind (`reactome` on its overview box): greedily the Reactome pathways holding the most of its targets, a smaller one first on a
+  tie, never a top level nor one of more than 600 genes, at most three, a later one adding at least two genes; `unplaced` are the
+  targets the species' mapping lacks (said so, not hidden). Shown in the box's panel, under the frame of its region map
+  (〔Reactome：…〕) and in the reading;
+- a region (`reactome`): the top levels holding at least a fifth of its mapped targets, shown under its title;
+- `placement_off` and `check` `KIND-PLACE`: a kind whose top level is not one of its region's (and no region top holds half as
+  many): move it (its family's `theme`) or keep it and give the reason in the family's `placed:` — the reason then shows under
+  the box, under its frame and in the reading (「置き場所：…」), and the warning goes. A family with `foot: true` sits in a row of
+  its own at the foot of its region on the overview and as the last frame, on a shelf of its own, on the region map (a kind the
+  region's flow ends in, say).
+
+`lit.py map-draft [--regions 5] [--apply]` drafts the declaration from the list and Reactome alone: a class goes to the
+pathway just under a top level that holds most of its genes; classes sharing it are a kind (at most 8 classes, else split); a
+kind goes to the top level of its pathway; the largest `--regions` top levels are the regions, the rest go to 「そのほか」; kinds
+of one class in a region are merged into 「…のそのほか」. The names are Reactome's: rename them and add `note` and `desc` before
+use. With `--apply` and no overview in `pool/map-groups.yaml` it is written there and built; otherwise it goes to
+`pool/map-groups.draft.yaml` to compare.
+
+### 通読（地図の順）: the survey read in the order of the maps
+
+`reader.html` (`map_read.py`), the first tab of the reader when an overview is built.
+One column of text, the map of the part being read pinned beside it: an opening (how many targets, regions and kinds, what the
+positions rest on, the drugs by the user's tag), then a section a region (its note, its kinds, its drugs, the Reactome top levels,
+its main lines inside and out, in words: 「A → 進める B（論文の文）」), then a section a kind in the order of its region map (what
+it is, where Reactome puts it, a table of its targets with their drugs by tag, the lines that leave it, the statements whose
+targets it holds most — common ones first, four shown and the rest folded —, the targets no statement speaks of yet, and its
+topic maps). Scrolling lights the section's region or frame on the pinned map and brings the map close to the frame. Generated
+whole; nothing is written for it by hand.
+
+### The reader: the reading side of the site, apart from the working pages
+
+The pages a person reads — 通読（地図の順） (`reader.html`), 通読 (`reading.html` and `point-<id>.html`), 通読（一部抜粋）
+(`extract.html`) and 付録 A–C — are written in the reader's frame (`atlas_html.page(..., reader=True)`): the project's title, the
+row of the reader's tabs (`reader_html.tabs`, the tabs the project has from `reader_html.tabs_of`: 通読（地図の順） with a built
+overview, the rest with maps and statements; 通読 is called 通読（言いたいことの順） beside the map-order one) and one small
+「作業用のページへ」 at the top right back to `index.html`; none of the working links. Every working page (調べ, 記録, 資料と利用条件,
+検査, 図, 遺伝子…) has 「通読で読む」 at the top right into `reader.html`, and the working row no longer lists 通読. Without an
+overview `reader.html` is the list of readings, so the reader always opens at `reader.html`. The paper form of a reading
+(`paper-<id>.html`, 通読だけ) keeps its own plain page.
+
+### Pathway clusters of a screen's groups
+
+`lit.py pathway-sets [--source reactome wikipathways go-bp signor]` (`pathway_sets.py`): the memberships of the genes of the gene layer, in
+the species of `[genes].organism`, from four open sources fetched once into the cache — Reactome all levels (NCBI2Reactome, CC0),
+WikiPathways GMT (CC0), GO biological process direct annotations (the species' GAF; CC BY 4.0; names from go-basic.obo; no propagation),
+SIGNOR pathways (CC BY-SA 4.0). One record of kind `pathway-sets` a gene and a source (`pool/records/pathway-sets-<source>.yaml`).
+
+`clusters.html` (`pathway_clusters.py`; `[clusters] tag, min_targets, top`): the unit is the target (the class of the list the table
+gives a drug, with its genes from the gene layer); a drug carries its group to its target; a target with drugs of several groups carries
+them all and shows them. Background: the targets the screen tested. Per pathway and group: n, the share n / N of the group's targets,
+a one-sided hypergeometric p against the other tested targets and its BH q within source and group. The q orders the looking; with
+tens of targets it is weak, and the counts and the targets themselves are the result.
+
+### The gene layer and the marker panel
+
+A target is a protein, an enzyme or a class of them. The gene layer is a separate table joined to it, so that an RNA-Seq of a treated
+culture can be read against the genes the project's targets and markers come from.
+
+- A class's genes are its own: the family named like the class in `vocab.yaml`, else the plain names its statements carry for it (a
+  combined label such as "A + B" or "A（B 経路）" is skipped), else the genes of its items' mechanisms. A drug's other targets are never a
+  class's genes.
+- `pool/target-genes.yaml`: `{class of the list or target name: [GENE, …] | {genes, note} | {none: reason}}`, written by a person
+  (a note saying 要確認 is shown beside the class on the gene page). `genes.class_genes` takes, for a class without an entry, the
+  members of a family named like it in `vocab.yaml` and the genes of its items' mechanisms; a class that still has none is listed on
+  `genes.html` as not decided.
+- `lit.py genes-fetch [SYMBOL…] [--again]` (adapter `adapters/genes.py`, NCBI Gene through E-utilities; three requests a second, long
+  series at night US Eastern): the official symbol, Entrez ID, name, aliases, chromosome and band and the RefSeq summary of the gene
+  in `[genes].organism`. An exact symbol is taken; a name found only as an alias is taken only when exactly one gene carries it, and
+  marked; otherwise the gene is recorded as missing with the reason (state the official symbol in the table). The source card
+  records what the NCBI policies page says about reuse, and what it does not say.
+- `genes.html`: one row per gene (symbol as the project writes it and in the species, name and summary, aliases, position, diagram
+  boxes, classes, drugs, statements and records that name it, external link); the diagram's node panel links its genes to it.
+- `pool/marker-panel.yaml` → `markers.html` (`markers_panel.py`): the markers by stage, and for each the records whose readout matches
+  its patterns, counted by direction, with the operations that moved it down and up most often. A marker that is not a gene (a
+  morphological score) has no genes. Stages and notes are the field's placement, not a result of the pool.
+
+### The request form: drugs are ticked, targets are the result
+
+On the 通読（一部抜粋）tab the thing a person ticks is the **item** (the drug, compound, …): every item of the list, with or
+without statements (the names the papers use that are not on the list come after, closed). A value of a tag (the screen's
+up / down / …) is a helper: choosing it ticks the items it marks now (`excerpt.marked`: the items kept in the value's
+excerpt, so what was taken off in the 作業台 stays off) and the person unticks or ticks single items; the helper is not
+sent, the request is the items. Under the ticks a table of what the ticked items are (their tag, the target the list gives,
+the targets the papers name, how many statements) is redrawn at each tick. A reading built from the request starts with
+the relation table (`relation_block`): drugs under the target the list gives them (or by drug: `rel=item`), with the
+target the statements name beside it and a column saying whether the two agree (`relations`: 一覧の標的どおり / 文献の標的は別 /
+標的を言っていない / 文なし). The list's target and the papers' target stay in separate columns: they can differ, and that is
+a finding. `rel` is a part of the request, not a facet. The ticks of the form are per request and are not saved; what is
+saved is the marks of the 作業台.
+
+**付録 A opens with the same picker** (`picker.bar`): the tag values as helpers, the drugs as an open list of ticks, and the
+table of what is ticked. What is ticked narrows the maps of A.1 (drawn with `dynamic=True`; the marks of the ticked items are
+placed by `diagram_svg.PLACE_JS`, which the 作業台 uses too), the rows of the items table (`tr[data-item]`) and the statements
+(`.ent[data-items]`, also in a body read when its fold is opened: `apkApply`). Nothing ticked: everything shown. The ticks are
+read from the marks of the 作業台 and are not saved.
+
 ### 作業台: switching groups on one page
 
 `[reader].workbench = true` writes `workbench.html` (and `/workbench.html` under `serve`, which reads the excerpts as they are now).
@@ -701,7 +894,7 @@ marks on the map and the cards.
 
 - The map is drawn once with every mark of every item written, hidden, in a stack for its node (`diagram_svg.svg(...,
   dynamic=True)`: `g.marks-dyn > g.stk > g.mk`); the page shows the marks of the marked items and places them in each stack
-  (`place`, the same arrangement as the server's: rows of three, up to 14, then 他 n 件), outlines the nodes they sit on,
+  (`place`, the server's arrangement: rows of three, up to 14, then 他 n 件; a mark that would cover a node or another stack's mark is moved on, outward for top and bottom, up and down for left and right), outlines the nodes they sit on,
   and fades the rest. Removing an item removes its marks and re-places the others.
 - The table is written once; the cards are cut into shards of about 300 KB (`wb/shard-N.js`, plain scripts so they load
   from a folder too, `wb/meta.json` says which item is in which) and a shard is loaded only when a card nears the screen.
@@ -722,7 +915,11 @@ load from a folder as well as from the server; the page and `ap/` must stay toge
 L pages [--budget MB] [--top N]        # the weight of the pages written; exit 1 when one is over `[reader].page_budget_mb` (3)
 ```
 
-`html` prints the pages over the budget at its end. Two causes found so far, both avoidable by construction: a figure
+`html` prints the pages over the budget at its end. Three more
+things that were too heavy and are now read when asked for: the **element data of a large diagram** (`dg/<id>.js`, read when an
+element of that diagram is first shown or a deep link points at it; `diagram_html.LAZY_DATA`), and the **large sections of the
+survey page** (`sv/<id>.js`, closed folds read when opened or when a link points into them: `reader_html.lazy_section`), and the **table of records** (`rc/rec-table.js`, the same way). The
+limit for a fold is `reader_html.LAZY_MIN`; a small project keeps one file. Two causes found so far, both avoidable by construction: a figure
 repeated in every card (write it once), and a table of every item by every readout, which is mostly empty cells (make
 the columns the readouts that more than one item shares and keep the rest in each row's own cell, as `matrix_section`
 does). A reading of a value no longer asked for is deleted at build, so stale pages do not stay and count.

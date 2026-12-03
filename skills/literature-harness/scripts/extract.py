@@ -34,6 +34,7 @@ import walk_html
 
 e = R.e
 
+NONFACET = ("q", "order", "rel")      # parts of a request that are not a facet: words, the order of sections, how the relation table is grouped
 LIST_FACET = "list"          # the item's own class in the table the project started from (not from the papers)
 ROLE_FACETS = ("target", "item", "system")           # what walk_html.claim_facets reads out of the scope
 CLASS_RANK = {"conflict": 0, "conditional": 1, "common": 2, "single": 3, "gap": 4}
@@ -45,6 +46,15 @@ ORDER_LABELS = OrderedDict([
 
 
 # ------------------------------------------------------------------ facets
+def words(P):
+    """The project's own names for what the pages speak of: the subject (the item), the key role (what the item is
+    related to), and the two columns of their relation: the key the table gives the item, the key the papers name."""
+    rl = P.schema.get("role_labels") or {}
+    sub, key = P.schema["subject"], P.schema.get("key_role", "target")
+    item, k = str(rl.get(sub, sub)), str(rl.get(key, key))
+    return {"item": item, "key": k, "list_key": f"一覧での{k}", "paper_key": f"文献が名指す{k}", "pair": f"二つの{k}"}
+
+
 def facet_labels(P):
     rl = P.schema.get("role_labels") or {}
     sub, ctx, key = P.schema["subject"], P.schema.get("context"), P.schema.get("key_role", "target")
@@ -200,9 +210,10 @@ def parse(query):
     if isinstance(query, str):
         query = U.parse_qs(query)
     q = {k: ([v] if isinstance(v, str) else list(v)) for k, v in dict(query).items()}
-    req = {k: [x for x in v if x] for k, v in q.items() if k not in ("q", "order")}    # any facet, a tag included
+    req = {k: [x for x in v if x] for k, v in q.items() if k not in NONFACET}    # any facet, a tag included
     req["q"] = " ".join(q.get("q", [])).strip()
     req["order"] = (q.get("order") or [""])[0]
+    req["rel"] = (q.get("rel") or [""])[0] if (q.get("rel") or [""])[0] in ("target", "item") else ""
     return {k: v for k, v in req.items() if v}
 
 
@@ -227,7 +238,7 @@ def select(P, req, rows):
     out = []
     ws = req.get("q", "").split()
     for cid, f in rows.items():
-        if any(not matches(P, k, req[k], f.get(k) or []) for k in req if k not in ("q", "order") and req.get(k)):
+        if any(not matches(P, k, req[k], f.get(k) or []) for k in req if k not in NONFACET and req.get(k)):
             continue
         if ws:
             hay = words_of(P, cid) + " " + " ".join(sum(f.values(), []))
@@ -401,7 +412,7 @@ def searched_block(P, names, lc):
     if not rows:
         return ""
     return ('<section class="tail" id="t-searched"><h2>この分類について調べたこと</h2>'
-            '<p class="quiet">一覧の化合物の名前、標的の名前、供給元の製品ページにある別名と化学名で、PubMed と PMC を検索した記録。'
+            f'<p class="quiet">一覧の{words(P)["item"]}の名前、{words(P)["key"]}の名前、供給元の製品ページにある別名と化学名で、PubMed と PMC を検索した記録。'
             '当たった論文は、すべて判断と理由が台帳に書いてある。</p>'
             '<div style="overflow-x:auto"><table style="font-size:.85em"><tr><th>検索</th><th>日付</th><th>当たった件数</th><th>取り込んだ</th>'
             f'<th>取り込まなかった理由（多い順）</th></tr>{"".join(rows)}</table></div></section>')
@@ -425,12 +436,12 @@ def members_block(P, res):
             n = sum(1 for c, f in res["rows"].items() if i in (f.get("item") or []))
             n_with += 1 if n else 0
             rows_html.append(f'<li>{e(R.item_name(P, i))}　<span class="quiet">'
-                             + (f"この化合物についての文 {n} 件" if n else "この化合物についての文はまだない") + "</span></li>")
+                             + (f"この{words(P)['item']}についての文 {n} 件" if n else f"この{words(P)['item']}についての文はまだない") + "</span></li>")
     if not rows_html:
         return ""
-    return searched_block(P, names, lc) + ('<section class="tail" id="t-members"><h2>一覧のこの分類にある化合物</h2>'
-            f'<p class="quiet">{len(rows_html)} 個のうち、その化合物自身についての文があるのは {n_with} 個。'
-            '同じ標的を別の薬や遺伝子操作で止めた論文の文は、上の節にある。一覧の分類は表の列そのままで、論文の主張ではない。</p>'
+    return searched_block(P, names, lc) + (f'<section class="tail" id="t-members"><h2>一覧のこの分類にある{words(P)["item"]}</h2>'
+            f'<p class="quiet">{len(rows_html)} 個のうち、その{words(P)["item"]}自身についての文があるのは {n_with} 個。'
+            f'同じ{words(P)["key"]}を別の手段で止めた論文の文は、上の節にある。一覧の分類は表の列そのままで、論文の主張ではない。</p>'
             f'<ul>{"".join(rows_html)}</ul></section>')
 
 
@@ -480,9 +491,104 @@ def overview_block(P, items):
     dg = P.diagrams[best]
     svg = diagram_svg.svg(P, best, dg, focus=want)
     return (f'<figure class="ov" id="t-overview">{OV_CSS}<div class="fx">{svg}</div>'
-            f'<p class="cap">全体図：<b>{e(dg.get("title") or best)}</b>。明るい印はこの読みの化合物 {n_best} 個'
-            f'（読みの {len(want)} 個のうち地図に置けたもの）、薄い印は一覧のほかの化合物（地図にある {n_all - n_best} 個）。'
-            '印はどの標的に付いているかを示す。</p></figure>')
+            f'<p class="cap">全体図：<b>{e(dg.get("title") or best)}</b>。明るい印はこの読みの{words(P)["item"]} {n_best} 個'
+            f'（読みの {len(want)} 個のうち地図に置けたもの）、薄い印は一覧のほかの{words(P)["item"]}（地図にある {n_all - n_best} 個）。'
+            f'印はどの{words(P)["key"]}に付いているかを示す。</p></figure>')
+
+
+def search_status(P):
+    """{item: {searches, found, included}}: how many searches named the item, how many papers they found and how many
+    of those were taken in (the search ledger, read as it stands)."""
+    out = {}
+    for sr in P.searches.values():
+        inc = sum(1 for d in (sr.get("decisions") or {}).values() if isinstance(d, dict) and d.get("decision") == "include")
+        for it in sr.get("items") or []:
+            o = out.setdefault(it, {"searches": 0, "found": 0, "included": 0})
+            o["searches"] += 1
+            o["found"] += int(sr.get("count") or 0)
+            o["included"] += inc
+    return out
+
+
+def relations(P, items, rows):
+    """For each item: the class it has in the table the project started from (the target the list gives it), the
+    targets the statements about it name, how many statements, which way their records go, and whether the two
+    targets agree. The list's target and the papers' target are kept apart: they can differ."""
+    import excerpt
+    lc = list_classes(P)
+    names = list_names(P)
+    cls_of = {}
+    for t, its in lc.items():
+        for i in its:
+            cls_of.setdefault(i, []).append(t)
+    lit_t = {}
+    for cid, f in rows.items():
+        if P.claims[cid].kind != "claim":
+            continue
+        for i in f.get("item") or []:
+            for t in f.get("target") or []:
+                lit_t.setdefault(i, Counter())[t] += 1
+    out = []
+    ss = search_status(P)
+    for i in items:
+        lt = excerpt.literature(P, i)
+        lst = cls_of.get(i, [])
+        got = lit_t.get(i, Counter())
+        mine = set()
+        for t in got:
+            mine |= keys_of_value(P, "target", t)
+        agree = any(keys_of_value(P, "target", n) & mine for c in lst for n in names.get(c, []) + [c])
+        W = words(P)
+        state = ("文なし" if not lt["claims"] else f"{W['list_key']}どおり" if agree
+                 else f"文献の{W['key']}は別" if got and lst else f"{W['key']}を言っていない" if not got else "")
+        out.append({"item": i, "list": lst, "lit": [t for t, _n in got.most_common(4)], "claims": lt["claims"],
+                    "dirs": lt["dirs"], "state": state,
+                    "search": ss.get(i) or {"searches": 0, "found": 0, "included": 0}})
+    return out
+
+
+def search_text(s):
+    return "まだ検索していない" if not s["searches"] else f"検索 {s['searches']} 回：当たった {s['found']}・取り込んだ {s['included']}"
+
+
+def relation_block(P, res, items, href, by="target"):
+    """The relation of drugs and targets as a table at the head of a reading: grouped by the target the list gives
+    (the drugs of one target side by side) or by drug."""
+    rel = relations(P, items, res["rows"])
+    if not rel:
+        return ""
+    chosen = set(res["chosen"])
+    facs = list(tags.facets(P))
+
+    def row(r):
+        i = r["item"]
+        first = next((c for c in r["claims"] if c in chosen), None)
+        name = f'<a href="{e(href(first))}">{e(R.item_name(P, i))}</a>' if first else e(R.item_name(P, i))
+        cells = "".join(f"<td>{e(tags.label_of(P, f, tags.value_of(P, f, i)))}</td>" for f in facs)
+        dirs = "・".join(P.direction_ja(d) for d in sorted(r["dirs"], key=lambda d: walk_html.DIRECTION_ORDER.index(d) if d in walk_html.DIRECTION_ORDER else 9))
+        return (f"<tr><td>{name}</td>{cells}<td>{e('・'.join(r['list']) or '—')}</td><td>{e('・'.join(r['lit']) or '—')}</td>"
+                f"<td>{e(dirs) or '—'}</td><td>{len(r['claims'])}</td><td>{e(r['state'])}</td><td>{e(search_text(r['search']))}</td></tr>")
+    W = words(P)
+    head = (f"<tr><th>{e(W['item'])}</th>" + "".join(f"<th>{e(str(tags.facets(P)[f].get('label') or f))}</th>" for f in facs)
+            + f"<th>{e(W['list_key'])}</th><th>{e(W['paper_key'])}</th><th>向き</th><th>文</th><th>{e(W['pair'])}</th><th>検索</th></tr>")
+    if by == "item":
+        rows_html = "".join(row(r) for r in sorted(rel, key=lambda r: R.item_name(P, r["item"]).lower()))
+    else:
+        grp = {}
+        for r in rel:
+            grp.setdefault((r["list"] or [f"（一覧に{words(P)['key']}の分類がない）"])[0], []).append(r)
+        ncol = 8 + len(facs)
+        rows_html = "".join(
+            f'<tr><th colspan="{ncol}" style="text-align:left;background:#f3f0e8">{e(t)} <span class="note">{len(rs)} 個</span></th></tr>'
+            + "".join(row(r) for r in sorted(rs, key=lambda r: (-len(r["claims"]), R.item_name(P, r["item"]).lower())))
+            for t, rs in sorted(grp.items(), key=lambda kv: (-sum(len(r["claims"]) for r in kv[1]), -len(kv[1]), kv[0])))   # where the papers say most first
+    qs = U.urlencode([(k, x) for k, v in res["req"].items() if k not in ("rel",) for x in ([v] if isinstance(v, str) else v)], doseq=True)
+    sw = "・".join(f'<a href="/extract?{e(qs)}&amp;rel={k}">{lab}</a>' if (by != k) else f"<b>{lab}</b>"
+                   for k, lab in (("target", f"{W['key']}ごと"), ("item", f"{W['item']}ごと")))
+    return (f'<section class="tail" id="t-relations"><h2>{e(W["item"])}と{e(W["key"])}の関係</h2>'
+            f'<p class="quiet">並び：{sw}。「{e(W["list_key"])}」は、あなたの表が{e(W["item"])}に付けた{e(W["key"])}。'
+            f'「{e(W["paper_key"])}」は、その{e(W["item"])}についての文が名指す{e(W["key"])}。二つが違うこと自体が、この調べものの見どころになる。'
+            f'向きは文の根拠の記録が示すもの。</p><div style="overflow-x:auto"><table style="font-size:.85em">{head}{rows_html}</table></div></section>')
 
 
 def items_block(P, res, items):
@@ -500,10 +606,11 @@ def items_block(P, res, items):
         dirs = "・".join(P.direction_ja(d) for d in sorted(lt["dirs"], key=lambda d: walk_html.DIRECTION_ORDER.index(d) if d in walk_html.DIRECTION_ORDER else 9))
         rows_html.append(f"<tr><td>{e(R.item_name(P, i))}</td>{cells}<td>{len(lt['claims'])}</td>"
                          f"<td>{e(cls) or '—'}</td><td>{e(dirs) or '—'}</td></tr>")
-    return ('<section class="tail" id="t-items"><h2>この読みの化合物</h2>'
-            f'<p class="quiet">{len(items)} 個のうち、その化合物自身についての文があるのは {len(items) - silent} 個。'
+    IL = words(P)["item"]
+    return (f'<section class="tail" id="t-items"><h2>この読みの{IL}</h2>'
+            f'<p class="quiet">{len(items)} 個のうち、その{IL}自身についての文があるのは {len(items) - silent} 個。'
             '表の列は一覧そのままで、論文の主張ではない。向きは文の根拠の記録が示すもの。</p>'
-            f'<div style="overflow-x:auto"><table style="font-size:.85em"><tr><th>化合物</th>{head}<th>文</th><th>分類</th><th>向き</th></tr>'
+            f'<div style="overflow-x:auto"><table style="font-size:.85em"><tr><th>{IL}</th>{head}<th>文</th><th>分類</th><th>向き</th></tr>'
             + "".join(rows_html) + "</table></div></section>")
 
 
@@ -541,7 +648,8 @@ def page(P, req, steps=None, rows=None, items=None, title=None, note=None):
         f'<a href="/extract?{e(qs)}&amp;order={k}">{e(ORDER_LABELS[k])}</a>' for k in res["avail"]) + "</p>"
         f'<p><a href="extract.html?{e(qs)}">条件を変える</a>・<a href="appendix-a.html">付録 A</a>・'
         '<a href="appendix-b.html">付録 B</a>・<a href="appendix-c.html">付録 C</a>・<a href="reading.html">通読の一覧</a></p>')
-    body = (lead + (overview_block(P, items) if items else "") + f'<div id="secs">{sec_html}</div>' + (items_block(P, res, items) if items is not None else "")
+    rel = relation_block(P, res, items, href, res["req"].get("rel") or "target") if items else ""
+    body = (lead + rel + (overview_block(P, items) if items else "") + f'<div id="secs">{sec_html}</div>' + (items_block(P, res, items) if items is not None else "")
             + members_block(P, res) + paper_html.tail(P, None, None, says, href) + keep
             + f'<script type="application/json" id="orders">{json.dumps(orders, ensure_ascii=False)}</script>' + R.READ_JS)
     toc = paper_html.toc_html(P, secs, None, orders, back)
@@ -565,7 +673,8 @@ FORM_JS = """<script>
 (function(){
 var note=document.getElementById('nolive');
 if(location.protocol==='file:'||location.hostname.indexOf('github')>=0){note.hidden=false;}
-var q=new URLSearchParams(location.search);
+var q=new URLSearchParams(location.search), D=JSON.parse(document.getElementById('xdata').textContent);
+var box={};document.querySelectorAll('#xform input[name=item]').forEach(function(c){box[c.value]=c;});
 document.querySelectorAll('#xform input[type=checkbox]').forEach(function(c){
   if((q.getAll(c.name)||[]).indexOf(c.value)>=0)c.checked=true;});
 if(q.get('q'))document.getElementById('xq').value=q.get('q');
@@ -573,6 +682,17 @@ if(q.get('order'))document.getElementById('xo').value=q.get('order');
 document.querySelectorAll('.xfilter').forEach(function(f){f.addEventListener('input',function(){
   var s=f.value.toLowerCase();f.parentNode.querySelectorAll('label').forEach(function(l){
     l.style.display=l.textContent.toLowerCase().indexOf(s)<0?'none':'';});});});
+/* a tag value (the screen's up, down, ...) ticks the items it marks; the items are what the request names */
+function relation(){var rows=[],n=0;D.order.forEach(function(i){var c=box[i];if(!c||!c.checked)return;n++;var r=D.items[i];
+  rows.push('<tr><td>'+r.name+'</td><td>'+r.tag+'</td><td>'+(r.list||'—')+'</td><td>'+(r.lit||'—')+'</td><td>'+r.n+'</td><td>'+r.state+'</td><td>'+r.search+'</td></tr>');});
+ document.getElementById('xrel').innerHTML=n?'<p class="note">チェックの付いた'+D.L.item+' '+n+' 個</p><div style="overflow-x:auto"><table style="font-size:.85em"><tr><th>'+D.L.item+'</th><th>'+D.taglabel+'</th><th>'+D.L.list_key+'</th><th>'+D.L.paper_key+'</th><th>文</th><th>'+D.L.pair+'</th><th>検索</th></tr>'+rows.join('')+'</table></div>':'<p class="note">'+D.L.item+'にチェックを付けると、ここに、その'+D.L.item+'と'+D.L.key+'の関係が出る。</p>';}
+document.querySelectorAll('#xform input.xtag').forEach(function(c){
+  c.removeAttribute('name');     /* a helper: the request is made of the items */
+  c.addEventListener('change',function(){var its=(D.tags[c.dataset.facet]||{})[c.dataset.value]||[];its.forEach(function(i){if(box[i])box[i].checked=c.checked;});relation();});});
+document.getElementById('xform').addEventListener('change',function(ev){if(ev.target.name==='item')relation();});
+document.getElementById('xall').addEventListener('click',function(ev){var m=ev.target.dataset.act;if(!m)return;ev.preventDefault();
+  D.order.forEach(function(i){if(box[i])box[i].checked=(m==='all');});relation();});
+relation();
 })();
 </script>"""
 
@@ -583,17 +703,40 @@ def tab_page(P, pregenerated, steps=None, rows=None):
     vals = facet_values(P, rows)
     lab = facet_labels(P)
     groups = []
+    ids = [i["id"] for i in P.items or [] if isinstance(i, dict)]
+    tagf = list(tags.facets(P))
+
+    def group(f, cnt, title, shut=False, helper=False):
+        boxes = "".join(
+            f'<label><input type="checkbox" name="{f}" value="{e(v)}"{f" class=xtag data-facet={f} data-value={chr(34)}{e(v)}{chr(34)}" if helper else ""}> '
+            f'{e(value_label(P, f, v))} <span class="note">{n}</span></label>' for v, n in cnt)
+        many = len(cnt) > 8
+        return (f'<details class="xg"{" open" if (not shut and (not many or f in ("item", "list"))) else ""}>'
+                f'<summary>{e(title)}（{len(cnt)}）</summary>'
+                + ('<input class="xfilter" placeholder="絞り込み">' if many else "")
+                + (f'<p class="note" id="xall"><a href="#" data-act="all">すべてチェック</a>　<a href="#" data-act="none">すべて外す</a></p>' if f == "item" and not shut else "")
+                + f'<div class="xbox">{boxes}</div></details>')
     for f, cnt in vals.items():
         if not cnt:
             continue
-        boxes = "".join(
-            f'<label><input type="checkbox" name="{f}" value="{e(v)}"> {e(value_label(P, f, v))} '
-            f'<span class="note">{n}</span></label>' for v, n in cnt.most_common())
-        many = len(cnt) > 8
-        groups.append(f'<details class="xg"{" open" if (not many or f in ("target", "list")) else ""}>'
-                      f'<summary>{e(lab[f])}（{len(cnt)}）</summary>'
-                      + ('<input class="xfilter" placeholder="絞り込み">' if many else "")
-                      + f'<div class="xbox">{boxes}</div></details>')
+        if f == "item":                        # the drugs of the list (every one, with or without statements) are what is ticked
+            mine = sorted(ids, key=lambda i: (-cnt.get(i, 0), R.item_name(P, i).lower()))
+            groups.insert(len(tagf), group(f, [(i, cnt.get(i, 0)) for i in mine], f"{lab[f]}（一覧）"))
+            rest = [(v, n) for v, n in cnt.most_common() if v not in set(ids)]
+            if rest:
+                groups.append(group(f, rest, f"{lab[f]}（一覧にない名前）", shut=True))
+            continue
+        groups.append(group(f, cnt.most_common(), lab[f], shut=f in ("target", "pathway", "system", "source"), helper=f in tagf))
+    import excerpt
+    rel = {r["item"]: r for r in relations(P, ids, rows)}
+    tf0 = tagf[0] if tagf else None
+    xd = {"L": words(P), "order": [i for i in sorted(ids, key=lambda i: R.item_name(P, i).lower())],
+          "tags": {f: {v: excerpt.marked(P, f, v) for v, _l in tags.values(P, f)} for f in tagf},
+          "taglabel": str(tags.facets(P)[tf0].get("label") or tf0) if tf0 else "",
+          "items": {i: {"name": H.escape(R.item_name(P, i)), "tag": H.escape(tags.label_of(P, tf0, tags.value_of(P, tf0, i))) if tf0 else "",
+                        "list": H.escape("・".join(rel[i]["list"])), "lit": H.escape("・".join(rel[i]["lit"])),
+                        "n": len(rel[i]["claims"]), "state": rel[i]["state"],
+                        "search": search_text(rel[i]["search"]), "s": rel[i]["search"]["searches"]} for i in ids}}
     avail = available_orders(P, steps)
     opts = "".join(f'<option value="{k}">{e(ORDER_LABELS[k])}</option>' for k in avail)
     pre = ""
@@ -612,10 +755,11 @@ def tab_page(P, pregenerated, steps=None, rows=None):
             '<p id="nolive" class="note" hidden>この画面から組むには、<code>lit.py serve</code> で開く。ファイルのままでは、'
             '下の作り置きだけ読める。</p>'
             f'<form id="xform" method="get" action="/extract">{"".join(groups)}'
+            f'<h3 class="sec">チェックした{words(P)["item"]}と{words(P)["key"]}の関係</h3><div id="xrel"></div>'
             '<div class="row"><label>言葉　<input id="xq" name="q" placeholder="例：BRD4  washout  p38"></label>'
             f'<label>並び　<select id="xo" name="order">{opts}</select></label>'
             '<button type="submit">この条件で読む</button></div></form>'
-            + pre + f"</div>{FORM_JS}")
+            + pre + f'</div><script type="application/json" id="xdata">{json.dumps(xd, ensure_ascii=False)}</script>{FORM_JS}')
 
 
 CHUNK = 40      # items to a page when a group is read whole: a page of a whole large group is too heavy to open
@@ -652,12 +796,12 @@ def all_index(P, groups, excerpts):
     lis = "".join(f'<li><a href="{e(n)}">{e(lab)}</a>　<span class="quiet">{len(its)} 個・文 {nc} 件</span></li>'
                   for n, lab, its, nc in groups)
     ex = "".join(f'<li><a href="{e(n)}">{e(lab)}</a></li>' for n, lab in excerpts)
-    body = ('<p class="lead">一覧のすべての化合物（%d 個）。表にない化合物も含む。一つの頁に全部は載せず、'
-            '表の値ごと（大きい群は %d 個ずつ）の通読に分けた。</p>' % (len(every), CHUNK)
+    body = ('<p class="lead">一覧のすべての%s（%d 個）。表にないものも含む。一つの頁に全部は載せず、'
+            '表の値ごと（大きい群は %d 個ずつ）の通読に分けた。</p>' % (words(P)["item"], len(every), CHUNK)
             + f'<section class="tail" id="t-groups"><h2>群ごとの通読</h2><ul>{lis}</ul></section>'
             + (f'<section class="tail" id="t-excerpts"><h2>一部抜粋</h2><ul>{ex}</ul></section>' if ex else "")
             + items_block(P, None, every))
-    toc = '<p><a href="#t-groups">群ごと</a>・<a href="#t-excerpts">一部抜粋</a>・<a href="#t-items">全化合物の表</a></p><p><a href="extract.html">通読（一部抜粋）へ</a></p>'
+    toc = '<p><a href="#t-groups">群ごと</a>・<a href="#t-excerpts">一部抜粋</a>・<a href="#t-items">全項目の表</a></p><p><a href="extract.html">通読（一部抜粋）へ</a></p>'
     return paper_html.render_page(P, "全項目の通読", e("全項目の通読"), body, toc)
 
 
@@ -701,7 +845,7 @@ def build(P, out, steps=None):
     import atlas_html
     title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
     f = out / "extract.html"
-    f.write_text(atlas_html.page("通読（一部抜粋）", tab_page(P, pre, steps, rows), title), encoding="utf-8")
+    f.write_text(atlas_html.page("通読（一部抜粋）", tab_page(P, pre, steps, rows), title, reader=True), encoding="utf-8")
     keep = {p.name for p in pages}
     for old in out.glob("extract-*.html"):           # a reading of a value that is no longer asked for is not kept
         if old.name not in keep:

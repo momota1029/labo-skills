@@ -122,6 +122,11 @@ def stale_ids(P, route):
     return out
 
 
+def survey_page(P):
+    """The page that holds the survey: its own page beside the atlas when the project has classes, the index page otherwise."""
+    return "survey.html" if any(isinstance(c, dict) for c in P.classes or []) else "index.html"
+
+
 def body(P, route):
     rt = P.routes.get(route) or {}
     known = set(P.claims)
@@ -154,7 +159,7 @@ def body(P, route):
             and c not in {i for s in secs for i in (s.get("items") or [])}]
     if left:
         out.append(f'<p class="note">この文章にまだ置いていないまとめの文が {len(left)} 件ある'
-                   f'（<a href="survey.html#claims">一覧</a>）。</p>')
+                   f'（<a href="{survey_page(P)}#claims">一覧</a>）。</p>')
     out.append("</div>")
     return "".join(out)
 

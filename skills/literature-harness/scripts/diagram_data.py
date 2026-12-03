@@ -37,8 +37,11 @@ def record_view(P, rid, assets):
     return v
 
 
-def related_hits(P, el, limit=8):
+def related_hits(P, el, limit=8, did=None):
     sids = list(el.get("searches") or [])
+    if did and el.get("id"):         # the search made for this edge (edge_search.py): `edges: [{diagram, edge}]` in its ledger
+        sids += [sid for sid, s in P.searches.items() if sid not in sids
+                 and any(x.get("diagram") == did and x.get("edge") == el["id"] for x in (s.get("edges") or []) if isinstance(x, dict))]
     if el.get("item"):
         sids += [sid for sid, s in P.searches.items() if el["item"] in (s.get("items") or []) and sid not in sids]
     out = []
@@ -57,6 +60,19 @@ def related_hits(P, el, limit=8):
             if len(out) >= limit:
                 return out
     return out
+
+
+def _tag_of(P, item):
+    """The drug's value in the tag the marks show (the user's table), as {label, glyph, color}, or None."""
+    import tags as T
+    f = T.mark_facet(P)
+    if not f or not item:
+        return None
+    v = T.value_of(P, f, item)
+    if v in (None, T.UNTAGGED):
+        return None
+    lk = T.look(P, f, v)
+    return {"label": T.label_of(P, f, v), "glyph": lk[0] if lk else "", "color": lk[1] if lk else "#5b6673"}
 
 
 def node_data(P, nid, n, dg):
@@ -82,10 +98,16 @@ def node_data(P, nid, n, dg):
         if r and isinstance(r.get("value"), dict):
             prot.append({"gene": g, "name": r["value"].get("name"), "function": r["value"].get("function"),
                          "acc": r["value"].get("accession")})
-    return {"title": str(n.get("label") or nid).replace("\n", " "), "kind": "nodes", "state": "node", "genes": genes,
+    import genes as G
+    ginfo = G.load(P)
+    gene_info = {g: {"mouse": ((ginfo.get(g) or {}).get("mouse") or {}).get("symbol"), "name": ((ginfo.get(g) or {}).get("mouse") or {}).get("name")}
+                 for g in genes if g in ginfo}
+    return {"title": str(n.get("label") or nid).replace("\n", " "), "kind": "nodes", "state": "node", "genes": genes, "gene_info": gene_info, "sub": n.get("sub"),
+            "detail": [{"id": x, "title": (P.diagrams.get(x) or {}).get("title") or x} for x in ([n["detail"]] if isinstance(n.get("detail"), str) else list(n.get("detail") or [])) if x in P.diagrams],
             "groups": groups, "proteins": prot, "desc": n.get("desc"),
             "acting": [{"item": el["item"], "name": (P.item(el["item"]) or {}).get("name"),
-                        "links": P.links_of_item(P.item(el["item"]) or {}), "auto": el.get("auto", False)} for el in acting],
+                        "links": P.links_of_item(P.item(el["item"]) or {}), "auto": el.get("auto", False),
+                        "tag": _tag_of(P, el["item"])} for el in acting],
             "pathways": pw[:12], "note": n.get("note")}
 
 
@@ -97,6 +119,8 @@ def element_data(P, did, dg, assets):
         if lit.keys_of(n) and not (n.get("claim") or n.get("basis")):
             data[nid] = node_data(P, nid, n, dg)
     for eid, kind, el in lit.diagram_elements(dg, P):
+        if kind == "interventions" and dg.get("marks") == "counts":     # an overview draws no marks: no data for them
+            continue
         if kind == "edges":
             a, b = nodes.get(el.get("from"), {}), nodes.get(el.get("to"), {})
             title = f'{a.get("label") or el.get("from")} → {b.get("label") or el.get("to")}（{lit.EDGE_TYPES_JA.get(el.get("type", "activates"))}）'
@@ -153,7 +177,16 @@ def element_data(P, did, dg, assets):
             d["inference"] = {"stain": m.get("stain"), "readout": m.get("readout"), "note": m.get("note")}
             basis += [r for r in m.get("chain") or [] if r not in basis]
         d["basis"] = [record_view(P, r, assets) for r in basis if r in P.records]
-        d["related"] = related_hits(P, el)
+        d["related"] = related_hits(P, el, did=did)
+        if kind == "edges":
+            import edge_search
+            es = edge_search.edge_papers(P).get((did, eid))
+            if es:
+                sr = P.searches.get(es["search"]) or {}
+                dec = sr.get("decisions") or {}
+                d["edge_search"] = {"search": es["search"], "query": sr.get("query"), "date": sr.get("date"), "found": es["found"],
+                                    "total": sr.get("reported_total"), "included": len(es["included"]),
+                                    "refused": sum(1 for v in dec.values() if isinstance(v, dict) and "利用条件" in str(v.get("reason")))}
         data[eid] = d
     return data
 

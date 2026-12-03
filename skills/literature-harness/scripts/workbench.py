@@ -115,7 +115,7 @@ def table(P, gs):
                     f'<td><a href="#" class="wbpick">{e(R.item_name(P, i))}</a> <span class="wbc">候補</span></td>'
                     f'{cells}<td>{len(lt["claims"])}</td><td>{e(cls) or "—"}</td><td>{e(dirs) or "—"}</td></tr>')
     return (f'<label class="note wbonly"><input type="checkbox" id="wbonly"> 印のあるものだけ表示</label>'
-            f'<div class="wbtw"><table id="wbt" style="font-size:.85em"><tr><th>印</th><th>化合物</th>{head}<th>文</th><th>分類</th><th>向き</th></tr>'
+            f'<div class="wbtw"><table id="wbt" style="font-size:.85em"><tr><th>印</th><th>{e(extract.words(P)["item"])}</th>{head}<th>文</th><th>分類</th><th>向き</th></tr>'
             + "".join(rows) + "</table></div>")
 
 
@@ -174,35 +174,14 @@ function fill(el){var i=el.dataset.item;shard(D.where[i],function(){el.innerHTML
 function render(){pane.textContent='';var g=G[cur],n=0;
  D.order.forEach(function(i){if(!g.set[i]||D.where[i]===undefined)return;n++;var d=document.createElement('div');d.className='wbi';d.dataset.item=i;
   d.innerHTML='<div class="wbi-h">'+(D.names[i]||i)+'</div><p class="quiet">読み込み中…</p>';pane.appendChild(d);if(io)io.observe(d);else fill(d);});
- if(!n)pane.innerHTML='<p class="quiet">印のある化合物に、文のあるものがまだない。</p>';}
-function clip(ax,ay,bx,by,hw,hh){var dx=bx-ax,dy=by-ay;if(!dx&&!dy)return [ax,ay];var t=Math.min(dx?hw/Math.abs(dx):1e9,dy?hh/Math.abs(dy):1e9);return [ax+dx*t,ay+dy*t];}
-function place(set){var svg=document.querySelector('.wbmap svg.dg');if(!svg)return;var dyn=svg.querySelector('.marks-dyn');if(!dyn)return;var per=+dyn.dataset.per||3;
- [].forEach.call(svg.querySelectorAll('.node.in'),function(n){n.classList.remove('in');});
- [].forEach.call(dyn.querySelectorAll('.stk'),function(s){
-  var ms=[].slice.call(s.querySelectorAll('.mk')),more=s.querySelector('.more');
-  ms.forEach(function(m){m.classList.remove('on');});more.classList.remove('on');
-  var on=ms.filter(function(m){return set[m.dataset.item];});if(!on.length)return;
-  var els=on.slice(0,14),hid=on.length-els.length;
-  if(hid>0){more.querySelector('text').textContent='他 '+hid+' 件';els.push(more);}
-  var x=+s.dataset.x,y=+s.dataset.y,hw=+s.dataset.hw,hh=+s.dataset.hh,side=s.dataset.side;
-  var step=Math.max.apply(null,els.map(function(m){return +m.dataset.w;}))+10, rowsN=Math.floor((els.length-1)/per);
-  els.forEach(function(m,i){var row=Math.floor(i/per),col=i%per,nr=Math.min(per,els.length-row*per),cx,cy;
-   if(side==='top'){cx=x+(col-(nr-1)/2)*step;cy=y-hh-30-26*row;}
-   else if(side==='bottom'){cx=x+(col-(nr-1)/2)*step;cy=y+hh+30+26*row;}
-   else if(side==='left'){cx=x-hw-80-step*col;cy=y+(row-rowsN/2)*26;}
-   else{cx=x+hw+80+step*col;cy=y+(row-rowsN/2)*26;}
-   m.querySelector('.bx').setAttribute('transform','translate('+cx.toFixed(1)+' '+cy.toFixed(1)+')');
-   var ln=m.querySelector('line');if(ln){var a=clip(cx,cy,x,y,(+m.dataset.w)/2,11),b=clip(x,y,cx,cy,hw+6,hh+6);
-    ln.setAttribute('x1',a[0].toFixed(1));ln.setAttribute('y1',a[1].toFixed(1));ln.setAttribute('x2',b[0].toFixed(1));ln.setAttribute('y2',b[1].toFixed(1));}
-   m.classList.add('on');});
-  var node=svg.querySelector('.node[data-el="'+s.dataset.at+'"]');if(node)node.classList.add('in');});}
+ if(!n)pane.innerHTML='<p class="quiet">印のあるものに、文のあるものがまだない。</p>';}
 function paint(){var g=G[cur],all=cur==='all',only=document.getElementById('wbonly').checked,n=0,withc=0,c=0;
  root.classList.toggle('sel',!all);
  rows.forEach(function(r){var i=r.dataset.item,m=!all&&!!g.set[i];r.classList.toggle('mk',m);r.classList.toggle('cand',!all&&!!g.candset[i]);
   r.classList.toggle('off',only&&!all&&!m);var ck=r.querySelector('input');ck.checked=m;ck.disabled=all;
   if(m){n++;if(D.where[i]!==undefined)withc++;}});
- cap.textContent=all?'全体：'+rows.length+' 個':g.label+'：印 '+n+' 個（文のある化合物 '+withc+' 個）／ 表の対象 '+g.base.length+' 個、機械の候補 '+(g.cand||[]).length+' 個';
- place(all?{}:g.set);}
+ cap.textContent=all?'全体：'+rows.length+' 個':g.label+'：印 '+n+' 個（文のあるもの '+withc+' 個）／ 表の対象 '+g.base.length+' 個、機械の候補 '+(g.cand||[]).length+' 個';
+ window.dgPlace(document.querySelector('.wbmap svg.dg'),all?{}:g.set);}
 function sel(id,keep){if(!G[id])id='all';cur=id;
  [].forEach.call(document.querySelectorAll('#wbg button'),function(b){b.setAttribute('aria-pressed',b.dataset.g===id?'true':'false');});
  if(!keep)history.replaceState(null,'','#g='+encodeURIComponent(id));
@@ -254,13 +233,13 @@ def page(P, steps=None, rows=None, where=None, maps=None):
     tpl = "".join(f'<template id="dgt-{n}">{b}</template>' for n, b in (maps or {}).items())
     body = (CSS + f"<style>{R.CSS}{paper_html.CSS}</style>"
             f'<div class="rdr wb" id="wb">{R.tabs("extract")}<h2>作業台</h2>'
-            '<p class="note">グループを選ぶと、そのグループの化合物に印が付く。表の先頭のチェックで、印を外したり足したりでき、'
+            '<p class="note">グループを選ぶと、そのグループのものに印が付く。表の先頭のチェックで、印を外したり足したりでき、'
             '図の印・数・文のカードがその場で変わる。変更を記録するには <code>lit.py serve</code> で開く。'
-            '図の印か表の化合物の名前を押すと、その化合物の文へ移る。</p>'
+            '図の印か表の名前を押すと、その文へ移る。</p>'
             f'<div class="grp" id="wbg">{"".join(buttons)}</div><p id="wbcap" class="note"></p><p id="wbsave" class="note"></p>'
             f'{overview(P, gs)}{table(P, gs)}<div id="secs"><div id="wbpane"></div></div></div>'
             f'{tpl}<script type="application/json" id="wbdata">{json.dumps(data, ensure_ascii=False)}</script>'
-            f'<script>{paper_html.LAZY_LIB}</script>{JS}')
+            f'<script>{paper_html.LAZY_LIB}</script>{diagram_svg.PLACE_JS}{JS}')
     import atlas_html
     title = (P.cfg.get("project") or {}).get("title") or "literature-harness"
     return atlas_html.page("作業台", body, title)

@@ -183,6 +183,9 @@ def lighten(body, sink=None):
 def render_page(P, plain, html_title, body, toc):
     """The shared reading layout around a body (or a plain copy of it when the checkout lacks it)."""
     body = lighten(body)
+    for tid, label in (("t-outside", "言い切れていないこと"), ("t-range", "範囲")):      # a link to a section the page does not have
+        if f'id="{tid}"' not in body:
+            toc = toc.replace(f'<a href="#{tid}">{label}</a>・', "").replace(f'・<a href="#{tid}">{label}</a>', "")
     body = f"<style>{CSS}</style>" + body
     render = renderer()
     if render is None:
