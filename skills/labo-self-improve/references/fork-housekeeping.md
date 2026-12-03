@@ -6,6 +6,9 @@ shared skills. Installing or contributing this file does not enable it.
 
 ## The rule
 
+Housekeeping is local work. Every push and every remote ref deletion it calls for still waits for
+the user's explicit request each time.
+
 For finished public policy work, integrate the reviewed changes into the fork's
 actual default branch within the owner's authorization. Remove redundant branches
 only under an explicit cleanup preference, preserving unmerged work and local

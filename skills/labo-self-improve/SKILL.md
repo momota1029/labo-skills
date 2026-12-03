@@ -68,12 +68,21 @@ When a recurring problem appears:
    fork is public even without a PR; private-only material stays outside it.
 6. Commit the selected policy changes, push the fork, or publish a PR only
    within the requested scope. In a fork whose owner enabled it, finished branches are
-   merged or deleted without asking, and `main` is brought level with upstream, under
+   merged or deleted locally without asking (any push or remote deletion waits for the user's
+   explicit request each time), and `main` is brought level with upstream, under
    [fork housekeeping](references/fork-housekeeping.md). A push alone does not request a PR; a requested
    PR includes its necessary reviewed branch push. Parent gitlink recording
    is separate local work, never a prerequisite for policy publication. To adopt
    upstream improvements, inspect and integrate them into the user's fork,
    validate there, then advance the parent pin; preserve local customizations.
+
+Misbehaviour of the app or tools observed during work (wrong consent handling, avoidable approval
+prompts, failures retried undiagnosed) is logged locally in the private workspace, for example in
+`notes/app-feedback.md`. Write each entry in synthetic, shareable wording (date, what happened,
+expected behaviour, owner app or skill, sent or unsent), without project names, manuscript names,
+personal details or paths. An issue or feedback batch carries only skill-level design text (rules,
+workflow, synthetic examples); never original sources (PDFs, book or paper text, figures, excerpts)
+or manuscript content. Sending requires the user's explicit permission each time.
 
 An agent may propose reorganization of skills and research programs, but
 must not equate optimization with deletion of old mathematical work.

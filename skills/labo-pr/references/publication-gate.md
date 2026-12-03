@@ -5,6 +5,9 @@ to both fork pushes and upstream PRs. Only the independent policy Git carries
 skills; the parent research repository is not a contribution and never goes to a
 public remote. A private destination does not widen what a contribution may contain. `.claude` aliases the same policy checkout locally.
 
+PR and issue text follow the same limit: skill-level design text only, never PDFs, book or paper
+text, figures, excerpts or manuscript content, and sending needs the user's explicit permission each time.
+
 1. **Classify** each changed file as public generic policy/tooling,
    private research/source/writing, or ambiguous. Start with an explicit list of
    public files needed for the requested reusable fix. The default contribution
