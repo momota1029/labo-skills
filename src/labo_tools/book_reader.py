@@ -252,6 +252,9 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
         return content(card, (key for key in fields(card) if key in ("steps", "body"))) + credit(card)
 
     def proof_guide(card):
+        if continuous:
+            return guidance(card, (key for key in fields(card) if key == "overview"),
+                            identity=f' data-card="{html.escape(card.id)}"')
         return guidance(card, (key for key in fields(card) if key in ("overview", "pattern")),
                         identity=f' data-card="{html.escape(card.id)}"')
 
@@ -422,7 +425,10 @@ def build_reader(book: Book, route: str, *, language: str = "ja", mathjax_bundle
     catalog_title = "定義・定理・演習一覧" if ja else "Definitions, theorems and exercises"
     groups = (
         ("term-index", "用語索引" if ja else "Term index", terms),
-        ("proof-pattern-index", "証明の手筋索引" if ja else "Proof techniques", patterns),
+        # Proof patterns are internal production guidance, not part of the
+        # continuous reader. Keep them available in non-continuous catalogs.
+        ("proof-pattern-index", "証明の手筋索引" if ja else "Proof techniques",
+         [] if continuous else patterns),
         ("formula-index", "記号・主要式索引" if ja else "Formula index", formulas),
         ("statement-index", catalog_title, [(str(i).zfill(8), cards[cid].meta.get("title") or cid, cid)
             for i, cid in enumerate(dict.fromkeys(e["id"] for e in entries))
