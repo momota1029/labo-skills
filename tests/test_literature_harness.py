@@ -7,6 +7,7 @@ import re
 import os
 import sys
 import tempfile
+import math
 import unittest
 from pathlib import Path
 
@@ -1011,6 +1012,23 @@ class DiagramTests(unittest.TestCase):
         (self.r / "src/src-paper-a.md").write_text(t)
         self.assertIn(("ERR", "FIGURE-LICENSE", "a-1"), codes(self.r))
 
+    def test_the_data_of_a_large_diagram_is_read_when_it_is_asked_for(self):
+        import diagram_html
+        old = diagram_html.LAZY_DATA
+        diagram_html.LAZY_DATA = 10
+        try:
+            pages = atlas_html.build(L.Project(self.r), self.r / "out")
+        finally:
+            diagram_html.LAZY_DATA = old
+        html = (self.r / "out/diagrams.html").read_text()
+        self.assertEqual(json.loads(html.split('id="dg-data">')[1].split("</script>")[0]), {})    # nothing of it in the page
+        js = (self.r / "out/dg/dg-toy.js").read_text()
+        self.assertTrue(js.startswith("window.DGD=window.DGD||{};window.DGD[\"dg-toy\"]="))
+        self.assertIn("e-a-s", js)
+        self.assertIn("function need(dg,cb)", html)                                             # the page asks for it when an element is shown
+        atlas_html.build(L.Project(self.r), self.r / "out")                                    # a small one is carried by the page again
+        self.assertFalse((self.r / "out/dg").exists())
+
     def test_diagram_page_shows_records_behind_an_arrow(self):
         (self.r / "cache").mkdir(exist_ok=True)
         (self.r / "cache/fig1.png").write_bytes(b"\x89PNG fake")
@@ -1458,8 +1476,12 @@ class PointTests(unittest.TestCase):
         pages = reader_html.build(P, self.r / "out")
         self.assertEqual(sorted(x.name for x in pages),
                          ["appendix-a.html", "appendix-b.html", "appendix-c.html", "extract.html", "paper-pt-a.html",
-                          "point-pt-a.html", "reading.html"])
+                          "point-pt-a.html", "reader.html", "reading.html"])
         read = (self.r / "out/point-pt-a.html").read_text()
+        self.assertIn('class="worklink" href="index.html"', read)    # the reader: its tabs only, and one way back to the working pages
+        self.assertNotIn('href="records.html"', read)
+        self.assertNotIn('id="tab-map"', read)                       # no overview: no tab for the map-order reading
+        self.assertIn("point-pt-a.html", (self.r / "out/reader.html").read_text())   # and the reader opens on the list of readings
         self.assertIn("要点：細胞株が二つ", read)
         self.assertIn('class="view-nav"', read)                      # the row of views
         self.assertIn('appendix-a.html?p=pt-a#a-cl-down', read)       # into the appendix, carrying the reading
@@ -2370,10 +2392,433 @@ class TagAndExcerptTests(unittest.TestCase):
               "interventions": [{"id": "m1", "item": "it-q", "at": "n1", "label": "Q"},
                                 {"id": "m2", "item": "it-z", "at": "n1", "label": "Z"}]}
         svg = diagram_svg.svg(self.P, "d", dg, focus={"it-q"})
-        self.assertRegex(svg, r'class="el mk in"[^>]*data-item="it-q"')
-        self.assertRegex(svg, r'class="el mk out"[^>]*data-item="it-z"')
+        self.assertRegex(svg, r'class="el mk in[ "][^>]*data-item="it-q"')
+        self.assertRegex(svg, r'class="el mk out[ "][^>]*data-item="it-z"')
         self.assertRegex(svg, r'<g class="[^"]*\bnode[^"]* in"')         # the node the group sits on
         self.assertNotIn("mk in", diagram_svg.svg(self.P, "d", dg))     # no focus: the map as before
+
+    def test_the_form_ticks_drugs_and_the_reading_holds_the_relation_of_drugs_and_targets(self):
+        import extract, json, re
+        html = extract.tab_page(self.P, [])
+        data = json.loads(re.search(r'id="xdata">(.*?)</script>', html, re.S).group(1))
+        self.assertIn("up", data["tags"]["screen"])                              # a tag value knows the items it ticks
+        self.assertEqual(sorted(data["order"]), sorted(i["id"] for i in self.P.items))   # every item of the list can be ticked
+        self.assertRegex(html, r'<input type="checkbox" name="screen" value="up" class=xtag')
+        self.assertRegex(html, r'<input type="checkbox" name="item" value="it-q"')
+        rel = extract.relations(self.P, ["it-q", "it-y"], {c: extract.claim_row(self.P, c) for c in self.P.claims})
+        self.assertEqual([r["item"] for r in rel], ["it-q", "it-y"])
+        self.assertTrue(rel[0]["claims"]); self.assertEqual(rel[1]["state"], "文なし")
+        self.assertEqual(set(rel[0]["search"]), {"searches", "found", "included"})   # the search ledger beside the relation
+        self.assertEqual(extract.search_text({"searches": 0, "found": 0, "included": 0}), "まだ検索していない")
+        page, res = extract.page(self.P, {"item": ["it-q", "it-y"]})
+        self.assertIn('id="t-relations"', page)
+        W = extract.words(self.P)                                                  # the pages speak in the project's own names
+        self.assertIn(W["list_key"], page); self.assertIn(W["paper_key"], page); self.assertIn(W["item"], page)
+        self.assertEqual(W["list_key"], "一覧での" + W["key"])
+        self.assertEqual(extract.parse("item=a&rel=item")["rel"], "item")
+        self.assertNotIn("rel", extract.parse("item=a&rel=nope"))                # not a facet, and only the two ways
+
+    def test_appendix_a_opens_with_the_picker_of_drugs(self):
+        import reader_html, json, re
+        reader_html.build(self.P, self.r / "out")
+        a = (self.r / "out/appendix-a.html").read_text(encoding="utf-8")
+        self.assertIn('id="apk"', a)
+        self.assertNotIn("{e(", a)                                                      # the heading is filled in
+        self.assertIn('<details class="apk" id="apk" open>', a); self.assertIn('id="apk-reld"', a)   # the picker and its table fold
+        self.assertRegex(a, r'class="apk-tag" data-facet="screen" data-value="up"')     # a tag value ticks its items
+        self.assertEqual(a.count('class="apk-i"'), len(self.P.items))                  # every item of the list can be ticked
+        data = json.loads(re.search(r'id="apkdata">(.*?)</script>', a, re.S).group(1))
+        self.assertIn("up", data["tags"]["screen"])
+        self.assertIn("window.dgPlace=", a)                                            # the marks of the maps are placed by the page
+        self.assertRegex(a, r'<tr id="item-[^"]*" data-item="')                        # a row knows its item, and so does a statement:
+        self.assertRegex(a, r'class="ent" id="a-[^"]*" data-points="[^"]*" data-items="[^"]*it-')
+
+    def test_large_sections_of_the_survey_page_are_read_when_opened(self):
+        import reader_html
+        old = reader_html.LAZY_MIN
+        reader_html.LAZY_MIN = 100
+        try:
+            atlas_html.build(L.Project(self.r), self.r / "out")
+        finally:
+            reader_html.LAZY_MIN = old
+        out = self.r / "out"
+        rec = (out / "records.html").read_text(encoding="utf-8")                     # the table of records is read when opened too
+        self.assertIn('<details class="sec lz" id="rec-table">', rec); self.assertTrue(list((out / "rc").glob("*.js")))
+        page = max((out / "index.html", out / "survey.html"), key=lambda f: f.exists() and "class=\"sec lz\"" in f.read_text())
+        html = page.read_text(encoding="utf-8")
+        self.assertIn('<details class="sec lz" id="', html)                       # a placeholder, not the table
+        self.assertIn('id="lzmap"', html); self.assertIn("src='sv/'", html.replace("s.src='sv/'+d.id", "src='sv/'"))
+        files = sorted((out / "sv").glob("*.js"))
+        self.assertTrue(files and all(f.read_text(encoding="utf-8").startswith("window.APL=window.APL||{};") for f in files))
+        atlas_html.build(L.Project(self.r), self.r / "out")                        # a small project stays whole
+        self.assertFalse((out / "sv").exists()); self.assertFalse((out / "rc").exists())
+
+    def test_no_link_of_the_pages_goes_nowhere(self):
+        import reader_html, extract, glob, os, re, urllib.parse as U
+        out = self.r / "out"
+        with contextlib.redirect_stdout(io.StringIO()):
+            L.cmd_html(L.Project(self.r), type("A", (), {"out": str(out), "route": None})())
+        bad = []
+        for f in sorted(out.glob("*.html")):
+            s = f.read_text(encoding="utf-8")
+            for h in re.findall(r'<a [^>]*href="([^"]+)"', s):
+                if re.match(r"(https?:|mailto:|javascript:|data:)", h) or h.startswith("/") or h == "#" or "'+" in h:
+                    continue
+                path, _, frag = h.partition("#")
+                tgt = out / (path.split("?")[0] or f.name)
+                if not tgt.exists():
+                    bad.append((f.name, h)); continue
+                if frag and tgt.suffix == ".html":
+                    t = tgt.read_text(encoding="utf-8")
+                    ids = set(re.findall(r'\bid="([^"]+)"', t))
+                    sub = {"appendix-a.html": "ap", "index.html": "sv", "survey.html": "sv", "records.html": "rc"}.get(tgt.name)
+                    for js in (out / sub).glob("*.js") if sub and (out / sub).exists() else []:
+                        ids |= set(re.findall(r'id=\\"([^"\\]+)\\"', js.read_text(encoding="utf-8")))
+                    if U.unquote(frag) not in ids:
+                        bad.append((f.name, h))
+        self.assertEqual(bad, [])
+
+    def test_an_edge_gets_its_own_search_made_of_the_names_of_its_ends(self):
+        import edge_search
+        dg = {"nodes": {"A": {"xy": [0, 0], "label": "a", "genes": ["GA"], "names": ["alpha", "GA"]},
+                        "B": {"xy": [1, 1], "label": "b", "genes": ["GB"]}, "C": {"xy": [2, 2], "label": "c"}},
+              "edges": []}
+        t = edge_search.term(dg, {"from": "A", "to": "B"}, "ctx[tiab]")
+        self.assertEqual(t, '("alpha"[tiab] OR "GA"[tiab]) AND ("GB"[tiab]) AND (ctx[tiab])')   # synonyms once, then the context
+        self.assertIsNone(edge_search.term(dg, {"from": "A", "to": "C"}, "ctx"))               # an end without names is not searched
+        self.assertEqual(edge_search.sid_of("dg-1", "t1-a-b"), "e-dg-1-t1-a-b")
+        self.assertEqual(edge_search.sid_of("dg-1", "t1-a-b", oa=True), "e-dg-1-t1-a-b-oa")                  # the open-access search of the edge
+        self.assertEqual(edge_search.sid_of("dg-1", "t1-a-b", oa=True, general=True), "e-dg-1-t1-a-b-oa-gen")  # and the one without the context
+        self.P.searches["e-dg-1-t1-a-b"] = {"edges": [{"diagram": "dg-1", "edge": "t1-a-b"}], "hits": {"PMID:1": {}, "PMID:2": {}},
+                                          "decisions": {"PMID:1": {"decision": "include"}, "PMID:2": {"decision": "exclude"}}}
+        got = edge_search.edge_papers(self.P)[("dg-1", "t1-a-b")]
+        self.assertEqual((got["found"], got["screened"], got["included"]), (2, 2, ["PMID:1"]))
+        import diagram_data
+        self.assertEqual([x["id"] for x in diagram_data.related_hits(self.P, {"id": "t1-a-b"}, did="dg-1")], ["PMID:1"])   # the panel lists what was taken
+
+    def test_the_gene_layer_is_kept_apart_from_the_targets(self):
+        import genes, yaml
+        from adapters import genes as AG
+        w(self.r / "pool/target-genes.yaml", "Kinase A class: [KINA, KINA2]\nBroad class:\n  none: too broad to name a gene\n")
+        P = L.Project(self.r)
+        d = genes.declared(P)
+        self.assertEqual(d["Kinase A class"]["genes"], ["KINA", "KINA2"]); self.assertEqual(d["Broad class"]["none"], "too broad to name a gene")
+        got = genes.collect(P)
+        self.assertIn("KINA", got); self.assertIn("stated for Kinase A class", got["KINA"])               # named by a person for a class
+        self.assertIn("KINA2", got); self.assertIn("stated for Kinase A class", got["KINA2"])
+        class F:                                                                                          # NCBI Gene, as the adapter reads it
+            def json(self, url):
+                if "esearch" in url:
+                    return {"esearchresult": {"idlist": ["5", "6"]}}
+                return {"result": {"5": {"uid": "5", "name": "Kinb", "description": "other", "otheraliases": "", "chromosome": "1", "maplocation": "1 A"},
+                                   "6": {"uid": "6", "name": "Kina", "description": "kinase a", "otheraliases": "KA, Ka1", "chromosome": "2",
+                                         "maplocation": "2 B", "summary": "Does a thing."}}}
+        rec = AG.lookup(F(), "KINA")
+        self.assertEqual((rec["symbol"], rec["entrez"], rec["match"]), ("Kina", "6", "symbol"))          # the exact symbol, not the first hit
+        self.assertEqual(rec["aliases"], ["KA", "Ka1"])
+        self.assertEqual(AG.lookup(F(), "KA")["match"], "alias")                                         # a name that is only an alias says so
+        self.assertIn("missing", AG.lookup(F(), "NOPE"))                                                 # a hit that does not carry the name is not taken
+        (self.r / "pool/genes.yaml").write_text(yaml.safe_dump({"KINA": {"mouse": rec, "src": "src-ncbi-gene", "fetched": "2026-12-03"},
+                                                                "GONE": {"mouse": None, "missing": "no gene", "src": "src-ncbi-gene"}}, allow_unicode=True))
+        html = genes.body(L.Project(self.r))
+        self.assertIn('id="g-KINA"', html); self.assertIn("https://www.ncbi.nlm.nih.gov/gene/6", html)
+        self.assertIn("Does a thing.", html); self.assertIn("見つからなかった", html)                    # a gene NCBI did not find is shown as missing
+        import extract
+        old = extract.list_classes
+        extract.list_classes = lambda P_: {"Kinase A class": ["it-q"], "Broad class": ["it-y"], "Other class": ["it-y"]}
+        try:
+            cg = genes.class_genes(L.Project(self.r))
+            html2 = genes.body(L.Project(self.r))
+        finally:
+            extract.list_classes = old
+        self.assertEqual(cg["Kinase A class"], (["KINA", "KINA2"], "stated"))
+        self.assertEqual(cg["Broad class"], ([], "too broad to name a gene"))                           # the reason a person gave
+        self.assertEqual(cg["Other class"], ([], "unknown"))                                            # not guessed
+        self.assertIn("遺伝子がまだ決まっていない", html2); self.assertIn("Other class", html2)
+
+    def test_the_marker_panel_counts_records_by_direction_and_drug(self):
+        import markers_panel
+        w(self.r / "pool/marker-panel.yaml", """intro: test panel.
+stages: [early, late]
+markers:
+- {id: mk-a, label: Marker A, genes: [Suba], patterns: ['suba'], stage: early, note: n}
+- {id: mk-b, label: Marker B, genes: [], patterns: ['no-such-readout'], stage: late}
+""")
+        P = L.Project(self.r)
+        panel = markers_panel.load(P)
+        t = markers_panel.tally(P, panel)
+        self.assertGreater(t["mk-a"]["n"], 0)                                            # records whose readout names the marker
+        self.assertEqual(sum(t["mk-a"]["dirs"].values()), t["mk-a"]["n"])
+        self.assertEqual(t["mk-b"]["n"], 0)
+        self.assertTrue(t["mk-a"]["drugs"])                                              # and which operations moved it
+        html = markers_panel.body(P, panel)
+        self.assertIn("Marker A", html); self.assertIn("early", html); self.assertIn("要確認", html)
+
+    def test_a_node_can_point_to_a_detail_map_and_the_audit_counts_the_list_classes(self):
+        import diagram_svg, diagram_data, diagram_audit
+        w(self.r / "pool/diagrams/dg-t.yaml", "title: T\nsize: [400, 300]\nnodes:\n  n1: {xy: [100, 100], label: K, genes: [KINA], detail: dg-t}\nedges: []\n")
+        P = L.Project(self.r)
+        dg = {"nodes": {"n1": {"xy": [100, 100], "label": "K", "genes": ["KINA"], "detail": "dg-t"}}, "size": [400, 300]}
+        self.assertIn("▸詳", diagram_svg.svg(P, "d", dg))                                        # the box says there is more
+        nd = diagram_data.node_data(P, "n1", dg["nodes"]["n1"], dg)
+        self.assertEqual([x["id"] for x in nd["detail"]], ["dg-t"])                           # and the panel links to it
+        s = diagram_audit.summary(P)
+        self.assertIn("dg-t", s["maps"]); self.assertEqual(s["maps"]["dg-t"]["nodes"], 1)
+        self.assertIn("classes of the list", diagram_audit.report(P))
+
+    def test_lines_come_from_relation_records_and_a_map_is_built_from_a_declaration(self):
+        from adapters import signor as S
+        import diagram_fill, diagram_layout
+        tsv = ("ENTITYA\tTYPEA\tIDA\tDATABASEA\tENTITYB\tTYPEB\tIDB\tDATABASEB\tEFFECT\tMECHANISM\tRESIDUE\tSEQUENCE\tTAX_ID\tPMID\tSIGNOR_ID\tSCORE\n"
+               "KINA\tprotein\tP1\tUNIPROT\tSUBB\tprotein\tP2\tUNIPROT\tup-regulates activity\tphosphorylation\t\t\t9606\t111\tSIGNOR-1\t0.5\n"
+               "SUBB\tprotein\tP2\tUNIPROT\tProliferation\tphenotype\tX\tSIGNOR\tup-regulates\t\t\t\t9606\t222\tSIGNOR-2\t0.4\n"
+               "OTHER\tprotein\tP3\tUNIPROT\tKINA\tprotein\tP1\tUNIPROT\tup-regulates activity\t\t\t\t9606\t333\tSIGNOR-3\t0.9\n")
+        class F:
+            def get(self, url):
+                return ('<a href="/releases/Jan2026_release.txt">x</a><a href="/releases/Oct2026_release.txt">y</a>' if "downloads" in url else tsv)
+        self.assertTrue(S.release_url(F())[0].endswith("Oct2026_release.txt"))                           # the newest release the page names
+        rows = S.rows(F())[1]
+        sel = S.select(rows, ["KINA", "SUBB"], ("9606",))
+        self.assertEqual(sorted(r["SIGNOR_ID"] for r in sel), ["SIGNOR-1", "SIGNOR-2"])                  # among the genes and to phenotypes, not from outside
+        self.assertEqual(S.edge_type(rows[0]), "phosphorylates")
+        P = L.Project(self.r)
+        for r in sel:
+            P.records["rel-" + r["SIGNOR_ID"].lower()] = {"id": "rel-" + r["SIGNOR_ID"].lower(), "kind": "relation", "about": {"target": r["ENTITYA"]},
+                "value": {"to": r["ENTITYB"], "to_type": r["TYPEB"], "type": S.edge_type(r), "score": float(r["SCORE"])}}
+        dg = {"nodes": {"a": {"xy": [0, 0], "genes": ["KINA"]}, "b": {"xy": [0, 0], "genes": ["SUBB"]}, "o": {"xy": [0, 0], "phenotypes": ["proliferation"]}}, "edges": []}
+        add, ext, total = diagram_fill.plan(P, "x", dg=dg)
+        self.assertEqual({(i["from"], i["to"]) for i in add}, {("a", "b"), ("b", "o")})                  # a line only where a record holds it
+        self.assertTrue(all(i["basis"] for i in add))                                                    # and it says on which
+        self.assertEqual(diagram_layout.layers(["a", "b", "o"], [{"from": "a", "to": "b"}, {"from": "b", "to": "o"}, {"from": "o", "to": "a"}]),
+                         {"a": 0, "b": 1, "o": 2})                                                       # a line that closes a cycle is ignored
+        spec = {"title": "T", "nodes": [{"id": "a", "label": "A", "genes": ["KINA"]}, {"id": "b", "label": "B", "genes": ["SUBB"]},
+                                        {"id": "z", "label": "Z", "genes": ["NONE"]}], "outcomes": [{"id": "o", "label": "O", "phenotypes": ["Proliferation"]}]}
+        built, _t, lone = diagram_layout.build(P, "x", spec)
+        self.assertEqual(lone, 1)                                                                        # a box no record joins is put apart, not joined
+        self.assertEqual(sorted(e["id"] for e in built["edges"]), ["r-a-b", "r-b-o"])
+        self.assertLess(built["nodes"]["a"]["xy"][1], built["nodes"]["b"]["xy"][1])                      # drawn in the direction of the lines
+        self.assertGreater(built["nodes"]["z"]["xy"][1], built["nodes"]["o"]["xy"][1])
+
+    def test_marks_show_the_value_the_drug_has_in_the_users_table(self):
+        import diagram_svg, tags
+        dg = {"nodes": {"n1": {"xy": [100, 100], "label": "K"}}, "size": [400, 300],
+              "interventions": [{"id": "m1", "item": "it-q", "at": "n1", "label": "Q"}, {"id": "m2", "item": "it-z", "at": "n1", "label": "Z"}]}
+        P = L.Project(self.r)
+        self.assertEqual(tags.mark_facet(P), "screen")                                         # the first tag, unless `[maps].mark_tag` says otherwise
+        up = tags.value_of(P, "screen", "it-q")
+        lk = tags.look(P, "screen", up)
+        self.assertEqual(lk is None, tags.UNTAGGED == up or (tags.facets(P)["screen"].get("expect") or {}).get(up) not in ("down", "up", "none"))
+        svg = diagram_svg.svg(P, "d", dg)
+        if lk:
+            self.assertIn(lk[0], svg)                                                          # the glyph on the mark
+            self.assertIn(f"tg-{up}", svg)                                                     # and a class a page can switch on
+            self.assertIn('class="tgs"', svg)                                                  # and the count under the box
+        self.assertIsNone(tags.look(P, "screen", tags.UNTAGGED))                               # a drug the table does not name is drawn plainly
+        self.assertIsNone(tags.look(P, "", "up"))
+        import diagram_html
+        bar = diagram_html.tag_bar(P)
+        self.assertIn("data-v=", bar); self.assertIn('.dgroot[data-tag=', bar)                 # a button for each value, and what it does to the marks
+
+    def test_targets_of_each_group_are_counted_in_the_pathways_they_share(self):
+        import pathway_clusters as PC, extract, genes as G, tags as T
+        self.assertAlmostEqual(PC._hyper_sf(0, 10, 3, 4), 1.0)
+        self.assertAlmostEqual(PC._hyper_sf(3, 10, 3, 3), 1 / math.comb(10, 3))
+        q = PC._bh([0.01, 0.04, 0.03, 0.5])
+        self.assertTrue(all(a <= b + 1e-12 for a, b in zip(sorted(q), sorted(q)[1:])) and max(q) <= 1)
+        P = L.Project(self.r)
+        old = (extract.list_classes, G.class_genes, T.value_of)
+        extract.list_classes = lambda P_: {"KA": ["d1", "d2"], "KB": ["d3"], "KC": ["d4"]}
+        G.class_genes = lambda P_: {"KA": (["GA"], "stated"), "KB": (["GB"], "stated"), "KC": (["GC"], "stated")}
+        T.value_of = lambda P_, f, i: {"d1": "up", "d2": "down", "d3": "up", "d4": "down"}[i]
+        for g, pw in (("GA", "P1"), ("GB", "P1"), ("GC", "P2")):
+            P.records["pws-x-" + g] = {"kind": "pathway-sets", "source": "x", "about": {"target": g}, "value": [{"id": pw, "name": pw}, {"id": "ALL", "name": "all"}]}
+        try:
+            rows, groups, genes, values = PC.analyse(P, "x", "screen", min_targets=2)
+        finally:
+            extract.list_classes, G.class_genes, T.value_of = old
+        self.assertEqual(groups["KA"], {"up", "down"})                                    # a target hit by drugs of two groups carries both
+        by = {r["id"]: r for r in rows}
+        self.assertEqual(set(by), {"P1", "ALL"})                                          # a pathway with one target is left out
+        self.assertEqual(by["P1"]["g"]["up"]["n"], 2)                                     # the unit is the target: KA and KB
+        self.assertEqual(by["P1"]["g"]["up"]["share"], 1.0)                               # scaled by the size of the group
+        self.assertEqual(by["P1"]["g"]["down"]["n"], 1)
+        extract.list_classes = lambda P_: {"KA": ["d1", "d2"], "KB": ["d3"], "KC": ["d4"]}
+        G.class_genes = lambda P_: {"KA": (["GA"], "stated"), "KB": (["GB"], "stated"), "KC": (["GC"], "stated")}
+        T.value_of = lambda P_, f, i: {"d1": "up", "d2": "down", "d3": "up", "d4": "down"}.get(i, T.UNTAGGED)
+        import pathway_sets as PS
+        oldsrc = PS.SOURCES
+        PS.SOURCES = ("x",)
+        try:
+            html, data = PC.sections(P, "appendix")
+        finally:
+            extract.list_classes, G.class_genes, T.value_of = old
+            PS.SOURCES = oldsrc
+        self.assertEqual(data["x:P1"]["genes"], ["GA", "GB"]); self.assertEqual(data["x:P1"]["items"], ["d1", "d2", "d3"])   # what lights the maps
+        self.assertIn('class="pwgo" data-pw="x:P1"', html)                                # a button on the appendix
+        self.assertIn("window.pwLight", PC.HL_JS)
+        w_ = PC._watch(["Tf1", "Ga", "MarkerA1"], {"TF1": [("MarkerA2", "up"), ("ReadoutB1", "up")], "GA": [("MarkerA2", "up")]}, {"MARKERA1": "Marker A1", "MARKERA2": "Marker A2"})
+        self.assertIn("マーカー遺伝子：Marker A1", w_)                                         # a marker that is a member of the pathway
+        self.assertIn('<b title="マーカー">MARKERA2</b>', w_)                                  # a gene the pathway's regulators move, marked when a marker
+        self.assertLess(w_.index("MARKERA2"), w_.index("READOUTB1"))                              # most regulators first
+        self.assertEqual(PC._watch(None, {}, {}), "")
+
+    def test_the_overview_shows_where_each_other_map_sits(self):
+        import overview_map as OV, diagram_svg
+        w(self.r / "pool/diagrams/dg-a.yaml", "title: All\nsize: [400, 300]\nnodes:\n  k: {xy: [100, 100], label: K, genes: [KINA]}\n"
+          "  m: {xy: [250, 100], label: M, genes: [KINM]}\nedges: []\n")
+        w(self.r / "pool/diagrams/dg-b.yaml", "title: Part\nsize: [300, 200]\nnodes:\n  k2: {xy: [100, 100], label: K2, genes: [KINA]}\n"
+          "  z: {xy: [200, 100], label: Z, genes: [ZZZ]}\nedges: []\n")
+        P = L.Project(self.r)
+        old = P.cfg.setdefault("maps", {}).get("overview")
+        P.cfg["maps"]["overview"] = "dg-a"
+        nm, missing = OV.node_maps(P)
+        self.assertIn("dg-b", nm["k"]); self.assertNotIn("m", nm)                        # the box of the overview that the part holds
+        self.assertEqual(missing["dg-b"], ["Z"])                                         # and the part's box the overview lacks
+        svg = diagram_svg.svg(P, "dg-a", P.diagrams["dg-a"])
+        self.assertIn('data-maps="', svg); self.assertIn('class="ovm"', svg)
+        self.assertIn('data-map="dg-b"', OV.legend(P)); self.assertIn("全体図での場所を見る", OV.button(P, "dg-b"))
+        self.assertEqual(OV.button(P, "dg-a"), "")
+
+    def test_the_overview_is_built_as_a_map_of_the_maps(self):
+        import overview_map as OV, diagram_svg, diagram_layout, diagram_audit
+        w(self.r / "pool/diagrams/dg-b.yaml", "title: Part B（detail）\nsize: [300, 200]\nnodes:\n  k: {xy: [100, 100], label: K, genes: [KINA]}\n"
+          "  k1: {xy: [150, 100], label: K1, genes: [KINA, KINB]}\n  z: {xy: [200, 100], label: Z, genes: [ZZZ]}\n"
+          "  o: {xy: [200, 200], label: growth, kind: readout}\n"
+          "edges:\n- {id: e1, from: k, to: o, type: activates, status: unverified}\n")
+        w(self.r / "pool/diagrams/dg-c.yaml", "title: Part C\nsize: [300, 200]\nnodes:\n  k2: {xy: [100, 100], label: K again, genes: [KINA]}\n"
+          "  y: {xy: [200, 100], label: Y, genes: [YYY]}\n  x: {xy: [250, 100], label: X, genes: [XXX]}\n"
+          "edges:\n- {id: e2, from: y, to: k2, type: inhibits, status: unverified}\n")
+        w(self.r / "pool/map-groups.yaml", "dg-d:\n  title: Declared D\n  nodes:\n  - {id: w, label: W, genes: [WWW]}\n"
+          "dg-0-ov:\n  kind: overview\n  title: Overview\n"
+          "  themes:\n  - {id: t1, label: First, note: what the first region does, maps: [dg-b, dg-d]}\n  - {id: t2, label: Second, maps: [dg-c]}\n"
+          "  families:\n  - {label: The YX kind, note: what they do, desc: a longer word on the kind, theme: t2, members: [dg-c/y, X]}\n"
+          "  outcomes:\n  - {id: o-g, label: Growth, match: [growth]}\n")
+        P = L.Project(self.r)
+        diagram_layout.run(P)
+        P = L.Project(self.r)
+        dg = P.diagrams["dg-0-ov"]
+        self.assertEqual(OV.overview_id(P), "dg-0-ov")                                    # a built overview is the overview
+        self.assertEqual([r["id"] for r in dg["regions"]], ["t1", "t2"])
+        self.assertEqual(dg["regions"][0]["maps"], ["dg-0-ov-1-t1", "dg-b"])                 # the region's own map, then its topic maps
+        self.assertNotIn("dg-d", P.diagrams); self.assertIn("dg-d", P.source_diagrams)    # a declared map of a theme: a source only
+        self.assertEqual(list(P.diagrams)[:3], ["dg-0-ov", "dg-0-ov-1-t1", "dg-0-ov-2-t2"])  # the overview, its regions, the rest
+        boxes = {n["label"]: n for n in dg["nodes"].values() if n.get("genes")}
+        self.assertEqual(set(boxes), {"K1（3）", "Z", "W", "The YX kind"})                     # K again is K; K inside K1 joins it; a declared kind
+        self.assertEqual(boxes["The YX kind"]["genes"], ["XXX", "YYY"]); self.assertEqual(boxes["The YX kind"]["sub"], "Y・X")
+        self.assertIn("what they do", boxes["The YX kind"]["desc"])
+        ids = {n["label"]: k for k, n in dg["nodes"].items()}
+        lines = {(e["from"], e["to"]): e for e in dg["edges"]}
+        self.assertEqual(lines[(ids["The YX kind"], ids["K1（3）"])]["type"], "inhibits")   # a map line kept with its type, box to box
+        self.assertIn((ids["K1（3）"], "o-g"), lines)                                       # and one into an outcome
+        svg = diagram_svg.svg(P, "dg-0-ov", dg)
+        self.assertIn('data-maps="dg-0-ov-1-t1 dg-b"', svg); self.assertIn('class="ovjump" data-map="dg-0-ov-1-t1"', svg)
+        self.assertNotIn('class="ovjump" data-map="dg-b"', svg)                          # the region opens its own map
+        self.assertIn("what the first region does", svg); self.assertIn("区画の図を開く", svg)   # a region's note under its title
+        self.assertIn('class="rgsel"', svg)                                                # where the page counts the coloured boxes
+        self.assertEqual(P.diagrams["dg-0-ov-2-t2"]["regions"][0]["note_lines"], ["a longer word on the kind"])   # a frame's note: the kind's desc
+        self.assertNotIn('class="el mk', svg)                                             # no drug marks on the overview
+        self.assertEqual(boxes["Z"]["detail"], "dg-0-ov-1-t1")
+        rm = P.diagrams["dg-0-ov-1-t1"]                                                   # the region opened: a frame a kind, a box a target
+        self.assertEqual(rm["region_of"], "dg-0-ov")
+        self.assertEqual(sorted(n["label"] for n in rm["nodes"].values() if n.get("genes")), ["K", "K1", "W", "Z"])
+        self.assertEqual(sorted(f["label"] for f in rm["regions"]), ["K1（3）", "W", "Z"])
+        self.assertEqual(next(f for f in rm["regions"] if f["label"] == "Z")["jump"], ["dg-b"])   # a frame opens the topic maps holding it
+        self.assertEqual(next(f for f in rm["regions"] if f["label"] == "W")["jump"], [])
+        rn = {n["label"]: k for k, n in rm["nodes"].items()}
+        self.assertIn((rn["K"], "o-g"), {(e["from"], e["to"]) for e in rm["edges"]})       # the map lines, now target to target
+        r2 = P.diagrams["dg-0-ov-2-t2"]
+        self.assertEqual(sorted(n["label"] for n in r2["nodes"].values()), ["X", "Y"])
+        rsvg = diagram_svg.svg(P, "dg-0-ov-1-t1", rm)
+        self.assertIn('class="ovjump" data-map="dg-b"', rsvg); self.assertIn("話題の図 ▸ Part B", rsvg)
+        legend = OV.legend(P)
+        self.assertIn('id="tgpaint"', legend); self.assertIn("window.dgPaint", legend)     # the boxes coloured by a value of the tag
+        self.assertEqual(diagram_audit.overview_missing(P), [])
+        _nm, missing = OV.node_maps(P)
+        self.assertFalse(any(missing.values()))                                           # nothing of the parts is left off
+        E = []
+        L.check_overview(P, E)
+        self.assertEqual([c for _l, c, *_ in E], [])
+        (self.r / "pool/diagrams/dg-0-ov-2-t2.yaml").unlink()
+        E = []
+        L.check_overview(L.Project(self.r), E)
+        self.assertIn("REGION-STALE", [c for _l, c, *_ in E])                              # a region whose map is gone
+
+    def test_kinds_and_regions_rest_on_reactome_and_the_survey_reads_in_map_order(self):
+        import json, map_ground, map_read, atlas_html, diagram_layout
+        w(self.r / "pool/diagrams/dg-b.yaml", "title: Part B\nsize: [300, 200]\nnodes:\n  k: {xy: [100, 100], label: K, genes: [KINA, KINB]}\n"
+          "  z: {xy: [200, 100], label: Z, genes: [ZZZ, ZZA, ZZB]}\n  w: {xy: [250, 100], label: W, genes: [WWW]}\n"
+          "edges:\n- {id: e1, from: k, to: z, type: inhibits, status: unverified}\n")
+        w(self.r / "pool/diagrams/dg-c.yaml", "title: Part C\nsize: [300, 200]\nnodes:\n  y: {xy: [100, 100], label: Y, genes: [YYY, XXX]}\nedges: []\n")
+        w(self.r / "pool/map-groups.yaml", "dg-0-ov:\n  kind: overview\n  title: Overview\n"
+          "  themes:\n  - {id: t1, label: First, maps: [dg-b]}\n  - {id: t2, label: Second, maps: [dg-c]}\n")
+        mem = {"KINA": ["R-T1", "R-A"], "KINB": ["R-T1", "R-A"], "ZZZ": ["R-T1", "R-A"], "ZZA": ["R-T1", "R-A"], "ZZB": ["R-T1", "R-A"], "XXX": ["R-T2", "R-B"], "YYY": ["R-T2", "R-B"],
+               "WWW": ["R-T2", "R-B"]}
+        names = {"R-T1": "Signal", "R-T2": "Cycle", "R-A": "Signaling by A", "R-B": "B phase"}
+        w(self.r / "pool/records/pathway-sets-reactome.yaml", "".join(
+            f"- {{id: pws-reactome-{g.lower()}, kind: pathway-sets, src: src-x, source: reactome, about: {{target: {g}}}, "
+            f"value: [{', '.join('{id: %s, name: %s}' % (p, names[p]) for p in ps)}]}}\n" for g, ps in mem.items()))
+        P = L.Project(self.r)
+        cache = P.path("cache", "cache"); cache.mkdir(parents=True, exist_ok=True)
+        (cache / "reactome-tree.json").write_text(json.dumps({"parent": {"R-A": ["R-T1"], "R-B": ["R-T2"]}, "name": names,
+                                                              "top": ["R-T1", "R-T2"], "size": {"R-A": 30, "R-B": 40}}))
+        diagram_layout.run(P)
+        P = L.Project(self.r)
+        dg = P.diagrams["dg-0-ov"]
+        k = next(n for n in dg["nodes"].values() if n["label"].startswith("K"))
+        self.assertEqual([b["id"] for b in k["reactome"]], ["R-A"]); self.assertIn("Signaling by A", k["desc"])   # a kind grounded
+        self.assertEqual([b["id"] for b in dg["regions"][0]["reactome"]], ["R-T1"])          # a fifth of the region or more
+        self.assertEqual([x["top"] for x in dg["placement_off"]], ["Cycle"])          # W sits in First, Reactome puts it under Cycle
+        E = []
+        L.check_overview(P, E)
+        self.assertIn("KIND-PLACE", [c for _l, c, *_ in E])
+        frame = next(f for f in P.diagrams["dg-0-ov-1-t1"]["regions"] if f["label"].startswith("K"))
+        self.assertIn("Reactome：Signaling by A", "".join(frame["note_lines"]))         # where the source puts it, under the frame
+        body = map_read.body(P)                                                          # the survey in the order of the maps
+        self.assertLess(body.index("1. First"), body.index("2. Second"))
+        self.assertIn('data-map="dg-0-ov-1-t1"', body); self.assertIn("資料での位置", body)
+        self.assertIn('class="kind"', body); self.assertIn("function pick()", body)
+        atlas_html.READ_LINK[:] = [(map_read.FILE, "通読で読む")]
+        self.assertIn('class="readlink" href="reader.html"', atlas_html.page("x", "", "T"))   # a working page: the way into the reader
+        atlas_html.READ_LINK[:] = []
+        map_read.build(P, self.r / "out")
+        rd = (self.r / "out/reader.html").read_text()
+        self.assertIn('id="tab-map" href="reader.html" aria-current="page"', rd)   # the reader opens on the map-order reading
+        self.assertIn('id="tab-a" href="appendix-a.html"', rd); self.assertIn("通読（言いたいことの順）", rd)
+        self.assertIn('class="worklink"', rd); self.assertNotIn('class="readlink"', rd)
+        w(self.r / "pool/map-groups.yaml", "dg-0-ov:\n  kind: overview\n  title: Overview\n"          # W kept in First on purpose, at its foot
+          "  themes:\n  - {id: t1, label: First, maps: [dg-b]}\n  - {id: t2, label: Second, maps: [dg-c]}\n"
+          "  families:\n  - {label: W kind, desc: what W is, theme: t1, members: [dg-b/w], placed: kept here as the end of the flow, foot: true}\n")
+        diagram_layout.run(P)
+        P = L.Project(self.r)
+        E = []
+        L.check_overview(P, E)
+        self.assertNotIn("KIND-PLACE", [c for _l, c, *_ in E])                           # the reason is written: no warning
+        wb = next(n for n in P.diagrams["dg-0-ov"]["nodes"].values() if n.get("label") == "W kind")
+        self.assertIn("置き場所：kept here", wb["desc"])
+        ob = [n for n in P.diagrams["dg-0-ov"]["nodes"].values() if n.get("region") == "t1"]
+        self.assertGreater(wb["xy"][1], max(n["xy"][1] for n in ob if n is not wb))        # a row of its own at the foot of the region
+        fr = P.diagrams["dg-0-ov-1-t1"]["regions"]
+        self.assertEqual(fr[-1]["label"], "W kind")                                       # the last frame of the region map, below the rest
+        self.assertGreater(fr[-1]["xy"][1], max(f["xy"][1] for f in fr[:-1]))
+        self.assertIn("置き場所：kept here", map_read.body(P))
+        import diagram_svg
+        rmap = P.diagrams["dg-0-ov-1-t1"]
+        self.assertEqual(diagram_svg.svg(P, "dg-0-ov-1-t1", rmap).count(" data-reg="),            # every box of a frame says its frame,
+                         sum(1 for n in rmap["nodes"].values() if n.get("region")))           # with or without a drug on it
+        d = map_ground.draft(P)                                                          # a first declaration from the source alone
+        self.assertEqual(d["kind"], "overview"); self.assertTrue(all(t.get("reactome") for t in d["themes"]))
+        w(self.r / "pool/diagrams/dg-c.yaml", "title: Part C\nsize: [300, 200]\nnodes:\n  q: {xy: [100, 100], label: Q, genes: [QQQ]}\nedges: []\n")
+        E = []
+        L.check_overview(L.Project(self.r), E)
+        self.assertTrue(any(c == "OVERVIEW-STALE" for _l, c, *_ in E))                    # a part changed after the overview was built
+
+    def test_a_box_can_carry_a_short_note_under_its_label(self):
+        import diagram_svg
+        plain = diagram_svg.node_box({"label": "K"}, "n")
+        noted = diagram_svg.node_box({"label": "K", "sub": "a short note on what K is"}, "n")
+        self.assertGreater(noted[2], plain[2]); self.assertGreaterEqual(noted[1], plain[1])     # the box grows to hold it
+        dg = {"nodes": {"n1": {"xy": [100, 100], "label": "K", "sub": "what K is"}}, "size": [400, 300]}
+        self.assertIn('class="sub"', diagram_svg.svg(L.Project(self.r), "d", dg))
 
     def test_a_dynamic_map_holds_every_mark_once_for_the_page_to_place(self):
         import diagram_svg
@@ -2384,7 +2829,7 @@ class TagAndExcerptTests(unittest.TestCase):
         self.assertIn('<g class="marks-dyn" data-per="3">', svg)
         self.assertRegex(svg, r'<g class="stk" data-at="n1" data-side="top"')
         dyn = svg.split('<g class="marks-dyn"')[1]
-        self.assertEqual(dyn.count('class="el mk"'), 2)                         # one hidden mark for each item, in one stack
+        self.assertEqual(dyn.count('class="el mk'), 2)                         # one hidden mark for each item, in one stack
         self.assertIn('data-item="it-q"', dyn); self.assertIn('data-item="it-z"', dyn)
         self.assertIn('class="el more"', dyn)
 

@@ -22,7 +22,9 @@ CSS = """
 :root{--ink:#1d232a;--mute:#5b6673;--line:#d9dee4;--bg:#fbfbfa;--acc:#1f5f8b;--warn:#a1540b;--bad:#a12a2a}
 *{box-sizing:border-box}body{margin:0;font:15px/1.65 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--ink);background:var(--bg)}
 header{padding:14px 20px;border-bottom:1px solid var(--line);background:#fff;position:sticky;top:0;z-index:5}
-header h1{font-size:18px;margin:0 0 4px}nav a{margin-right:14px;color:var(--acc);text-decoration:none;font-size:14px}
+header h1{font-size:18px;margin:0 0 4px}header nav a.readlink{position:absolute;right:20px;top:14px;margin:0;padding:3px 12px;border:1px solid var(--acc);border-radius:999px;background:#fff;font-weight:600}
+header a.worklink{position:absolute;right:20px;top:17px;font-size:12.5px;color:var(--mute);text-decoration:none;border-bottom:1px dotted var(--mute)}
+@media (max-width:700px){header nav a.readlink{position:static;display:inline-block;margin-top:4px}header.rd h1{padding-right:110px}}nav a{margin-right:14px;color:var(--acc);text-decoration:none;font-size:14px}
 main{max-width:1180px;margin:0 auto;padding:16px 20px 60px}
 details.sec{background:#fff;border:1px solid var(--line);border-radius:8px;margin:14px 0;padding:0 16px}
 details.sec>summary{cursor:pointer;padding:12px 0;font-size:17px;font-weight:600;list-style:none}
@@ -61,10 +63,22 @@ def e(s):
 
 
 EXTRA_NAV = []
+READ_LINK = []           # [(href, text)]: the reader (reader.html), at the top right of every working page
+WORK_LINK = ("index.html", "作業用のページへ")
 
 
-def page(title, body, project_title, nav=None):
+def page(title, body, project_title, nav=None, reader=False):
+    """A page of the site. A working page has the full row of links and, at the top right, the way into the reader; a page of
+    the reader (`reader=True`: 通読（地図の順）, 通読, 一部抜粋, 付録 A–C) has only the reader's tabs, in its body, and one
+    small link back to the working pages."""
+    if reader:
+        comments = _comment_script("ja") if _comment_script else ""
+        return (f'<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" '
+                f'content="width=device-width,initial-scale=1"><title>{e(title)}</title><style>{CSS}</style></head>'
+                f'<body class="reader"><header class="rd"><h1>{e(project_title)}</h1><a class="worklink" href="{WORK_LINK[0]}">'
+                f'{WORK_LINK[1]}</a></header><main>{body}</main>{OPEN_JS}{comments}</body></html>')
     nav = "".join(f'<a href="{h}">{t}</a>' for h, t in (nav or NAV) + EXTRA_NAV)
+    nav += "".join(f'<a class="readlink" href="{h}">{t}</a>' for h, t in READ_LINK)
     comments = _comment_script("ja") if _comment_script else ""
     return (f'<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1"><title>{e(title)}</title><style>{CSS}</style></head>'
@@ -351,9 +365,15 @@ def build(P, out, route=None):
     import survey_html
     pages = []
     global NAV
-    EXTRA_NAV[:] = ([("reading.html", "通読")] if P.points else []) + \
+    import map_read
+    import reader_html
+    READ_LINK[:] = [(map_read.FILE, "通読で読む")] if reader_html.tabs_of(P) else []
+    EXTRA_NAV[:] = ([("reading.html", "通読")] if P.points and not READ_LINK else []) + \
         ([(f"read-{n}.html", "読み物" if len(P.routes) == 1 else f"読み物：{n}") for n in P.routes]) + \
         ([("diagrams.html", "図")] if P.diagrams else []) + \
+        ([("genes.html", "遺伝子")] if (P.root / "pool/genes.yaml").is_file() else []) + \
+        ([("markers.html", "マーカー")] if (P.root / "pool/marker-panel.yaml").is_file() else []) + \
+        ([("clusters.html", "経路の塊")] if any(r.get("kind") == "pathway-sets" for r in P.records.values()) else []) + \
         ([("vendor.html", "保存")] if (P.cfg.get("vendor") or {}).get("dir") else [])
     dg_stale = out / "diagrams.html"
     if P.diagrams:
@@ -361,24 +381,46 @@ def build(P, out, route=None):
     if classes:
         NAV = NAV_ATLAS
         (out / "index.html").write_text(page(title, "".join(body), title), encoding="utf-8"); pages.append(out / "index.html")
-        (out / "survey.html").write_text(page("調べ", survey_html.body(P), title), encoding="utf-8")
+        (out / "survey.html").write_text(page("調べ", survey_html.body(P, out), title), encoding="utf-8")
         pages.append(out / "survey.html")
     else:
         NAV = NAV_SURVEY
         stale = out / "survey.html"
         if stale.exists():
             stale.unlink()
-        (out / "index.html").write_text(page(title, survey_html.body(P), title), encoding="utf-8")
+        (out / "index.html").write_text(page(title, survey_html.body(P, out), title), encoding="utf-8")
         pages.append(out / "index.html")
     if P.diagrams:
         (out / "diagrams.html").write_text(page("図", dg_body, title), encoding="utf-8")
         pages.append(out / "diagrams.html")
     elif dg_stale.exists():
         dg_stale.unlink()
+    if (P.root / "pool/genes.yaml").is_file():
+        import genes
+        (out / "genes.html").write_text(page("遺伝子", genes.body(P), title), encoding="utf-8")
+        pages.append(out / "genes.html")
+    elif (out / "genes.html").exists():
+        (out / "genes.html").unlink()
+    import pathway_clusters
+    cl = pathway_clusters.body(P)
+    if cl:
+        (out / "clusters.html").write_text(page("経路の塊", cl, title), encoding="utf-8")
+        pages.append(out / "clusters.html")
+    elif (out / "clusters.html").exists():
+        (out / "clusters.html").unlink()
+    if (P.root / "pool/marker-panel.yaml").is_file():
+        import markers_panel
+        mk = markers_panel.body(P)
+        if mk:
+            (out / "markers.html").write_text(page("マーカー", mk, title), encoding="utf-8")
+            pages.append(out / "markers.html")
+    elif (out / "markers.html").exists():
+        (out / "markers.html").unlink()
     if (P.cfg.get("vendor") or {}).get("dir"):
         import vendor_html
         (out / "vendor.html").write_text(page("保存", vendor_html.body(P), title), encoding="utf-8")
         pages.append(out / "vendor.html")
+    pages += map_read.build(P, out)
     if P.routes:
         import read_html
         pages += read_html.build(P, out)
@@ -398,9 +440,15 @@ def build(P, out, route=None):
                     f'<td>{e(json.dumps(r.get("about") or {}, ensure_ascii=False))}</td><td>{e(str(v)[:160])}{" " + e(r.get("unit")) if r.get("unit") else ""}</td>'
                     f'<td>{e(r.get("src"))}<br><span class="note">{e(r.get("loc"))}</span></td>'
                     f'<td>{e(lit.EXTRACTION_JA.get(r.get("extraction")))}</td><td><code>{P.fingerprint(rid)}</code></td></tr>')
+    import reader_html as RH
+    rsink = {}
+    table = RH.lazy_section(f'<h2 id="rec-table">記録の表（{len(P.records)} 件）</h2><div class="scroll"><table><tr><th>ID</th><th>種類</th>'
+                            f'<th>何について</th><th>値</th><th>資料と位置</th><th>取り出し方</th><th>指紋</th></tr>{"".join(rows)}</table></div>', rsink)
     rec = (f'<p>記録 {len(P.records)} 件。各行は一つの資料の一つの箇所から取ったもの。指紋が変わると、それを引く目印と'
-           f'まとめの文に読み直しの印が出る。</p><div class="scroll"><table><tr><th>ID</th><th>種類</th><th>何について</th>'
-           f'<th>値</th><th>資料と位置</th><th>取り出し方</th><th>指紋</th></tr>{"".join(rows)}</table></div>')
+           f'まとめの文に読み直しの印が出る。</p>' + table + RH.lazy_page_scripts(rsink, out, "rc"))
+    if not rsink:
+        import shutil
+        shutil.rmtree(out / "rc", ignore_errors=True)
     (out / "records.html").write_text(page("記録", rec, title), encoding="utf-8"); pages.append(out / "records.html")
     # sources
     srows = "".join(f'<tr><td><b>{e(s.get("title"))}</b><br><code>{e(sid)}</code></td><td>{e(s.get("license"))}</td>'

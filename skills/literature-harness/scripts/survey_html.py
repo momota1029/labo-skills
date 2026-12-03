@@ -107,7 +107,7 @@ def items_section(P):
                         f'{e(g.get("label"))}</span>' for g in grs)
         links = " ".join(f'<a class="chip" href="{e(l["url"])}" target="_blank" rel="noopener">{e(l["label"])}</a>'
                          for l in P.links_of_item(it))
-        rows.append(f'<tr id="item-{e(it["id"])}" data-marked="{1 if m else 0}" data-hits="{n_all.get(it["id"], 0)}" '
+        rows.append(f'<tr id="item-{e(it["id"])}" data-item="{e(it["id"])}" data-marked="{1 if m else 0}" data-hits="{n_all.get(it["id"], 0)}" '
                     f'data-groups="{e(" ".join(g["id"] for g in grs))}">'
                     f'<td class="item">{e(it.get("name"))} <code>{e(it["id"])}</code><br>{links} {chips}{hit_list(P, it["id"])}</td><td>{e(it.get("type"))}</td><td>{ids}</td>'
                     f'<td>{mark_chip(P, m)}<br><span class="note">{e((m or {}).get("note"))}</span></td>'
@@ -166,11 +166,11 @@ def groups_section(P):
         blocks.append(f'<details class="grp" id="grp-{e(g["id"])}"><summary><span class="chip" style="border-color:{color};'
                       f'background:{color}22">{e(g.get("label"))}</span> {len(rows)} 件</summary><ul>{"".join(lis)}</ul></details>')
     src = hs.get("items_src")
-    return (f'<h2 id="groups">組と化合物（{e(hs.get("title"))}）</h2>'
+    return (f'<h2 id="groups">組と{e(lit.subject_label(P))}（{e(hs.get("title"))}）</h2>'
             f'<p class="note">組の割り当ては{("資料 " + e(src) + " から") if src else "手で付けたもの"}。'
             '主な標的（説明、なければ測定の主、なければ論文）が分類の中なら「一致」、中と外の両方なら「広い」、外なら「ずれ」、'
             f'分類のほかに言い分がなければ「データ不足」。合計：一致 {tot["agree"]}、広い {tot["broad"]}、ずれ {tot["differ"]}、'
-            f'データ不足 {tot["insufficient"]}。</p><div class="scroll"><table><tr><th>組</th><th>化合物</th><th>一致</th><th>広い</th>'
+            f'データ不足 {tot["insufficient"]}。</p><div class="scroll"><table><tr><th>組</th><th>{e(lit.subject_label(P))}</th><th>一致</th><th>広い</th>'
             f'<th>ずれ</th><th>データ不足</th><th>組の鍵</th></tr>{"".join(summary)}</table></div>' + "".join(blocks))
 
 
@@ -208,7 +208,7 @@ def matrix_section(P):
         cls = "bad" if {"up", "down"} <= set(dirs) else ""
         links = " ".join(f'<a href="records.html#{e(i)}">{e(i)}</a>' for i in ids)
         return cls, e("・".join(P.direction_ja(d) for d in dirs)), links
-    head = "".join(f"<th>{e(c)}</th>" for c in shared) + "<th>この化合物だけの読み出し</th>"
+    head = "".join(f"<th>{e(c)}</th>" for c in shared) + f"<th>この{e(lit.subject_label(P))}だけの読み出し</th>"
     body = []
     for rv in rows:
         tds = []
@@ -297,11 +297,19 @@ def searches_section(P):
             f'{"".join(rows)}</table></div></details>')
 
 
-def body(P):
+def body(P, out=None):
+    """The survey page. With `out` a large section (the table of items, the matrix, the ledger of searches) is a closed fold
+    whose body is a script under out/sv/, read when it is opened or when a link points into it."""
+    import reader_html as RH
     intro = (P.cfg.get("project") or {}).get("intro", "")
+    sink = {} if out is not None else None
     parts = [f"<p>{e(intro)}</p>" if intro else "", groups_section(P), items_section(P), matrix_section(P), claims_section(P),
              relations_section(P), queue_section(P), searches_section(P)]
-    parts = [x for x in parts if x]
+    parts = [RH.lazy_section(x, sink) if x.startswith("<h2") else x for x in parts if x]
     if len(parts) <= (1 if intro else 0):
         parts.append('<p class="note">まだ項目も、向きのある記録もない。</p>')
-    return "".join(parts) + FILTER_JS
+    lazy = RH.lazy_page_scripts(sink, out, "sv") if sink is not None else ""
+    if sink is not None and not sink:
+        import shutil
+        shutil.rmtree(out / "sv", ignore_errors=True)
+    return "".join(parts) + FILTER_JS + lazy

@@ -1423,7 +1423,7 @@ def _resolve(book: Book, text: str) -> str:
         if cid in external:
             return tex_title(str(card.meta.get("title") or cid))
         label = card_label(card)
-        if card.kind == "A6" and not card_environment(card):
+        if not card_environment(card):
             title = tex_title(str(card.meta.get("title") or cid))
             return rf"\hyperref[{label}]{{{title}}}"
         return rf"\cref{{{label}}}"
@@ -1493,7 +1493,8 @@ def _tex_card(book: Book, c: Card, language: str = "ja", macros: dict | None = N
         body = "\n".join(x for x in (s.get("hypotheses"), s.get("conclusion")) if x)
         return f"\\begin{{{env}}}{title}\n{label}{index}{body}\n\\end{{{env}}}\n" + guidance("application") + credit
     if c.kind == "A3":
-        return guidance("overview", "pattern") + credit + f"\\begin{{proof}}\n{index}{s.get('steps', '')}\n\\end{{proof}}\n"
+        proof_label = "" if own_label else f"\\phantomsection\n\\label{{{card_label(c)}}}\n"
+        return guidance("overview", "pattern") + credit + f"\\begin{{proof}}\n{proof_label}{index}{s.get('steps', '')}\n\\end{{proof}}\n"
     if c.kind == "A4":
         return f"\\begin{{example}}\n{label}{index}{s.get('setting', '')}\n{s.get('verification', '')}\n\\end{{example}}\n"
     if c.kind == "A5":
@@ -1507,7 +1508,9 @@ def _tex_card(book: Book, c: Card, language: str = "ja", macros: dict | None = N
         return (f"\\paragraph{{{'規約' if language == 'ja' else 'Convention'}}}\n"
                 f"\\phantomsection\n{label}{index}{s.get('convention', '')}\n")
     if c.kind == "B5":
-        return "\n".join(s[k] for k in ("endpoint", "known", "conventions", "reader") if s.get(k)) + "\n"
+        return f"\\phantomsection\n{label}" + "\n".join(s[k] for k in ("endpoint", "known", "conventions", "reader") if s.get(k)) + "\n"
+    if c.kind in ("B1", "B2", "B3", "B4"):
+        return f"\\phantomsection\n{label}" + "\n".join(v for v in s.values() if v) + "\n"
     return "\n".join(v for v in s.values() if v) + "\n"
 
 

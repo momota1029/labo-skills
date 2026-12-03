@@ -1321,6 +1321,18 @@ class OperationTests(unittest.TestCase):
             self.assertIn("ω index entry", normalize("NFKC", result.stdout))
             self.assertNotRegex((work / "main.log").read_text(), r"Missing character:.*(?:ω|U\+03C9)")
 
+    def test_tex_links_proof_and_route_question_cards_to_destinations(self):
+        put(self.root, "pool/arith/claim-parity.md",
+            fact("claim-parity", "A2", variant="equivalence", requires=["def-even", "def-odd"]),
+            hypotheses="$n$ an integer.",
+            conclusion="[[proof-parity]] gives the argument; start from [[entrance-b]].",
+            quantifiers="For all $n$.")
+        tex = bk.render_tex(self.book(), "intro-b", "L4", language="en")
+        self.assertIn(r"\label{card:proof-parity}", tex)
+        self.assertIn(r"\hyperref[card:proof-parity]{proof-parity}", tex)
+        self.assertIn(r"\label{card:entrance-b}", tex)
+        self.assertIn(r"\hyperref[card:entrance-b]{Entrance B}", tex)
+
     def test_render_standalone_resolves_card_mentions(self):
         put(self.root, "pool/arith/claim-ref.md", fact("claim-ref", "A2", variant="existence", requires=["def-even"]),
             hypotheses="Let $n$ be even in the sense of [[def-even]].", conclusion="Then $n=2k$.", quantifiers="All $n$.")

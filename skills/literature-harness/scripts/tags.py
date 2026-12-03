@@ -102,3 +102,26 @@ def check(P, E):
                 E.append(("ERR", "TAG-VALUE", f, f"{i}: {v!r} is not among the values {sorted(vs)}"))
         if f in ("list", "target", "item", "system", "direction", "class", "source", "pathway", "q", "order", "mark"):
             E.append(("ERR", "TAG-NAME", f, "this name is a facet of the readings already"))
+
+
+LOOK = {"down": ("▼", "#a12a2a"), "up": ("▲", "#1f5f8b"), "none": ("＝", "#5b6673")}      # by the direction a value expects
+
+
+def mark_facet(P):
+    """The tag whose value the marks of the drugs on a map show: `[maps].mark_tag` of harness.toml, else the first tag; '' for none."""
+    cfg = (P.cfg.get("maps") or {})
+    if "mark_tag" in cfg:
+        return str(cfg["mark_tag"] or "")
+    return next(iter(facets(P)), "")
+
+
+def look(P, facet, value):
+    """(glyph, colour) a value is drawn with, or None (an item the table does not name is drawn plainly). A value may say
+    `look: {value: {glyph, color}}` in tags.yaml; otherwise the direction it expects (down, up, none) decides."""
+    if not facet or value in (None, UNTAGGED):
+        return None
+    t = facets(P).get(facet) or {}
+    own = (t.get("look") or {}).get(value)
+    if isinstance(own, dict):
+        return own.get("glyph") or "", own.get("color") or "#5b6673"
+    return LOOK.get((t.get("expect") or {}).get(value))

@@ -48,6 +48,17 @@ or private profile into `.agents` does not make it publishable. Generic
 An exception requires an explicit user request identifying the material and
 destination; ordinary commit, backup, push or PR wording does not grant it.
 
+## Guards that bind the agent
+
+- An agent never edits a rule, handoff guard item, push policy or guard that constrains it in order to
+  permit its own action, and never delegates such an edit to a worker. When two rules conflict, it
+  follows the applicable rule and reports a conflict if it prevents the requested action.
+- Every push, and every remote ref deletion, happens only on the user's explicit request each time;
+  an authorized PR includes its reviewed branch push. Review local changes before pushing and
+  verify the remote branch before opening the PR.
+- Before rewriting existing text, keep the original (a commit, a copy or a recorded hash) so a
+  revert is exact.
+
 ## Setup and verification
 
 Inspect actual repository roots, status, remotes, effective hooks and existing

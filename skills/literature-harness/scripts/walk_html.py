@@ -176,6 +176,8 @@ def claim_focus(P, cid, facets):
     items = set(facets["item"])
     best = None
     for did, dg in P.diagrams.items():
+        if dg.get("overview"):                       # the map of the maps shows no drugs: a statement goes on a detail map
+            continue
         nodes = dg.get("nodes") or {}
         core = [nid for nid, n in nodes.items()
                 if keys & (set(lit.keys_of(n)) or {nid, str(n.get("label") or "")})]
@@ -285,7 +287,7 @@ def body(P, point=None):
         kls = lit.CLASS_JA[lit.classify(P, c.fm)]
         fac = " ".join(filter(None, [
             ("<b>標的</b> " + "、".join(map(e, d["target"]))) if d["target"] else "",
-            ("<b>化合物</b> " + "、".join(e(names.get(i, i)) for i in d["item"])) if d["item"] else "",
+            (f"<b>{e(lit.subject_label(P))}</b> " + "、".join(e(names.get(i, i)) for i in d["item"])) if d["item"] else "",
             ("<b>系</b> " + "、".join(map(e, d["system"]))) if d["system"] else "",
             ("<b>向き</b> " + "、".join(e(dlab.get(x, x)) for x in d["direction"])) if d["direction"] else ""]))
         folded = "".join(
@@ -308,7 +310,7 @@ def body(P, point=None):
     picker = ('<div class="pick"' + (' hidden' if point else '') + '>'
               + ("" if point else '<p class="note">読みたいものを選ぶ。選ばなければ全部。選び直すたびに通読は組み直される。</p>')
               + chips("標的", "target", facets["target"])
-              + chips("化合物", "item", facets["item"], names)
+              + chips(lit.subject_label(P), "item", facets["item"], names)
               + chips("向き", "direction", facets["direction"], dlab)
               + chips("系", "system", facets["system"])
               + chips("印", "mark", facets["mark"])

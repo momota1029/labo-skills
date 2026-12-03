@@ -49,15 +49,35 @@ def search(F, term, cap=200):
     return [{"id": f"PMID:{p}", "_meta": meta.get(p, {})} for p in pmids], count
 
 
-def ledger(P, sid, term, today, items=(), terms=None, cap=200, F=None):
-    res, count = search(F, term, cap)
+def search_oa(F, term, cap=200):
+    """The same through PMC's open-access subset (`open access[filter]`): every hit has a PMC id and a licence that can be read
+    on the article. Results in the form `search` gives (PMID where PMC knows it, else PMC id)."""
+    data = F.json(f"{EUTILS}/esearch.fcgi?{q({'db': 'pmc', 'term': '(' + term + ') AND open access[filter]', 'retmax': cap, 'retmode': 'json', 'tool': TOOL})}")
+    res = data.get("esearchresult") or {}
+    ids, count = list(res.get("idlist") or []), int(res.get("count") or 0)
+    out = []
+    for i in range(0, len(ids), 200):
+        batch = ids[i:i + 200]
+        d = F.json(f"{EUTILS}/esummary.fcgi?{q({'db': 'pmc', 'id': ','.join(batch), 'retmode': 'json', 'tool': TOOL})}")
+        r = d.get("result") or {}
+        for pid in batch:
+            x = r.get(pid) or {}
+            a = {y.get("idtype"): y.get("value") for y in x.get("articleids") or []}
+            meta = {"title": x.get("title"), "year": (x.get("pubdate") or "")[:4] or None, "journal": x.get("source"),
+                    "doi": a.get("doi"), "pmc": a.get("pmcid") or ("PMC" + pid), "types": x.get("pubtype") or []}
+            out.append({"id": f"PMID:{a['pmid']}" if a.get("pmid") else f"PMC:{pid}", "_meta": meta})
+    return out, count
+
+
+def ledger(P, sid, term, today, items=(), terms=None, cap=200, F=None, oa=False):
+    res, count = (search_oa if oa else search)(F, term, cap)
     import yaml
     ids = [r["id"] for r in res]
     ids_file = f"search/{sid}-ids.txt"
     (P.root / "search").mkdir(parents=True, exist_ok=True)
     (P.root / ids_file).write_text("\n".join(ids) + ("\n" if ids else ""), encoding="utf-8")
     old = P.searches.get(sid) or {}
-    led = {"database": "PubMed", "query": term, "date": today, "count": len(ids), "reported_total": count,
+    led = {"database": "PMC open access" if oa else "PubMed", "query": term, "date": today, "count": len(ids), "reported_total": count,
            "ids_file": ids_file, "ids_fp": lit.sha8("\n".join(ids))}
     if items:
         led["items"] = list(items)
